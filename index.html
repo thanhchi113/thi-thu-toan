@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
   <title>Phòng Thi &amp; BTVN Toán 6 – 12 – Thầy Huỳnh Thanh Chí (Lớp Toán Anh Chí)</title>
   <meta name="description" content="Phòng thi trực tuyến (GK1, CK1, GK2, CK2, Tuyển sinh 9 vào 10, THPT Quốc gia) và nộp BTVN môn Toán Khối 6 – 12 — Thầy Huỳnh Thanh Chí · Lớp Toán Anh Chí.">
-  <meta name="theme-color" content="#650f12">
+  <meta name="theme-color" content="#0a5149">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -86,19 +86,39 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous"></script>
 
   <!-- Custom Styles -->
-  <link rel="stylesheet" href="css/app.css?v=20261118g">
+  <link rel="stylesheet" href="css/app.css?v=20261217a">
+  <script>
+    (function () {
+      try {
+        var mode = 'light';
+        var rawBridge = localStorage.getItem('ltac_shared_theme_v1');
+        var rawApp = localStorage.getItem('thpt_appearance');
+        var bridge = rawBridge ? JSON.parse(rawBridge) : null;
+        var saved = rawApp ? JSON.parse(rawApp) : null;
+        if (bridge && bridge.source === 'site1' && (!saved || !saved.updatedAt || (bridge.updatedAt || 0) >= saved.updatedAt)) {
+          mode = (bridge.webDark || bridge.mode === 'dark') ? 'dark' : 'light';
+        } else if (saved && (saved.theme === 'dark' || saved.theme === 'sepia' || saved.theme === 'light')) {
+          mode = saved.theme;
+        } else {
+          var s1Id = localStorage.getItem('lop_toan_anh_chi_user_theme_override_v1') || localStorage.getItem('lop_toan_anh_chi_web_theme_v1') || '';
+          if (s1Id === 'dark_ch1' || s1Id === 'admin_dark_slate') mode = 'dark';
+        }
+        document.documentElement.setAttribute('data-theme', mode);
+      } catch (_) {}
+    })();
+  </script>
 </head>
 <body class="bg-slate-50 text-slate-800 antialiased min-h-screen">
 
   <!-- Main Root Container Managed by App.js -->
   <div id="app">
-    <!-- Fallback Loading State (Ruled Math Notebook & Crimson Academic Identity) -->
-    <div class="min-h-screen flex items-center justify-center px-4" style="background:#fbf7ef;color:#2a211f;">
+    <!-- Fallback Loading State (Ruled Math Notebook & Ch1 Math Logo Identity) -->
+    <div class="min-h-screen flex items-center justify-center px-4" style="background:#f5f9f8;color:#132623;">
       <div class="text-center space-y-3.5 max-w-sm">
-        <div class="mx-auto h-20 px-4 py-2 rounded-2xl inline-flex items-center justify-center shadow-md" style="background:#fffdf8;border:1.5px solid #e6dbcd;"><img src="icons/logo-ch1math.png" alt="Ch1 Math" style="height:100%;width:auto;object-fit:contain;"></div>
-        <div class="font-serif font-extrabold text-lg" style="color:#3d0709;">Thầy Huỳnh Thanh Chí · Lớp Toán Anh Chí</div>
-        <p class="text-xs font-semibold tracking-wide inline-flex items-center gap-2" style="color:#6f625d;">
-          <i class="fa-solid fa-spinner fa-spin" style="color:#650f12;"></i>
+        <div class="mx-auto h-20 px-4 py-2 rounded-2xl inline-flex items-center justify-center shadow-md" style="background:#ffffff;border:1.5px solid #cde0da;"><img src="icons/logo-ch1math.png" alt="Ch1 Math" style="height:100%;width:auto;object-fit:contain;"></div>
+        <div class="font-serif font-extrabold text-lg" style="color:#063630;">Thầy Huỳnh Thanh Chí · Lớp Toán Anh Chí</div>
+        <p class="text-xs font-semibold tracking-wide inline-flex items-center gap-2" style="color:#4b635f;">
+          <i class="fa-solid fa-spinner fa-spin" style="color:#0a5149;"></i>
           <span>Đang khởi tạo Phòng thi &amp; BTVN Toán 6 – 12...</span>
         </p>
       </div>
@@ -106,11 +126,11 @@
   </div>
 
   <!-- Application Logic Scripts -->
-  <script src="js/pdf_storage.js?v=20261118g"></script>
-  <script src="js/grading.js?v=20261118g"></script>
-  <script src="js/exam_data.js?v=20261118g"></script>
-  <script src="js/curriculum_data.js?v=20261118g"></script>
-  <script src="js/seed_data.js?v=20261118g"></script>
-  <script src="js/app.js?v=20261118g"></script>
+  <script src="js/pdf_storage.js?v=20261217a"></script>
+  <script src="js/grading.js?v=20261217a"></script>
+  <script src="js/exam_data.js?v=20261217a"></script>
+  <script src="js/curriculum_data.js?v=20261217a"></script>
+  <script src="js/seed_data.js?v=20261217a"></script>
+  <script src="js/app.js?v=20261217a"></script>
 </body>
 </html>

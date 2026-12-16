@@ -1712,7 +1712,7 @@ const PDFStorage = require('../js/pdf_storage.js');
   const appJsLatest = fs.readFileSync(path.join(__dirname, '..', 'js', 'app.js'), 'utf8');
 
   assert.ok(/screens\s*:\s*\{\s*xs\s*:\s*['"]375px['"]/.test(indexHtmlSrc), 'index.html must define Tailwind xs: 375px breakpoint');
-  assert.ok(swSrc.includes("khao-thi-toan-shell-v34"), 'sw.js must bump shell cache to v34');
+  assert.ok(swSrc.includes("khao-thi-toan-shell-v35"), 'sw.js must bump shell cache to v35');
   assert.ok(cssSrc.includes('max-width: calc(100vw - 1rem)') && cssSrc.includes('max-width: min(100%, calc(100vw - 1.5rem))'), 'app.css must constrain popovers and modals within mobile viewport');
   assert.ok(cssSrc.includes(':where([id$="Modal"].fixed.inset-0:not(#previewPdfModal), #appSystemDialog.fixed.inset-0) > div'), 'app.css must use zero-specificity :where() fallback so desktop .max-w-* classes on modals are never overridden');
   assert.ok(cssSrc.includes('max-height: calc(100dvh'), 'app.css must constrain modal card height within viewport');
@@ -1732,39 +1732,47 @@ const PDFStorage = require('../js/pdf_storage.js');
 
   console.log('[OK] Test 28 Passed: Mobile anti-overflow, anti-chopped-button & zero-overlap layout verified 100%.');
 
-  // Test 29: Đồng bộ 1:1 Giao diện Vở Ô Ly & Đỏ Đô Thầy Chí (#650f12) với Website Giới Thiệu (https://thanhchi113.github.io/)
-  console.log('--- TEST 29: Ruled Math Notebook & Crimson Academic UI Sync ---');
+  // Test 29: Đồng bộ 1:1 Giao diện Vở Ô Ly & Logo Ch1 Math (#0a5149) với Website Giới Thiệu (https://thanhchi113.github.io/)
+  console.log('--- TEST 29: Ruled Math Notebook & Ch1 Math Logo UI Sync ---');
   const manifestSrc = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'manifest.webmanifest'), 'utf8'));
   assert.strictEqual(manifestSrc.short_name, 'Ch1 Math', 'PWA manifest short_name must be Ch1 Math');
   assert.ok(indexHtmlSrc.includes('content="Ch1 Math"'), 'index.html apple-mobile-web-app-title must be Ch1 Math');
-  assert.strictEqual(manifestSrc.theme_color, '#650f12', 'PWA manifest theme_color must be #650f12');
-  assert.strictEqual(manifestSrc.background_color, '#fbf7ef', 'PWA manifest background_color must be #fbf7ef');
-  assert.ok(indexHtmlSrc.includes('content="#650f12"'), 'index.html meta theme-color must be #650f12');
+  assert.strictEqual(manifestSrc.theme_color, '#0a5149', 'PWA manifest theme_color must be #0a5149');
+  assert.strictEqual(manifestSrc.background_color, '#f5f9f8', 'PWA manifest background_color must be #f5f9f8');
+  assert.ok(indexHtmlSrc.includes('content="#0a5149"'), 'index.html meta theme-color must be #0a5149');
 
-  // Kiểm tra bộ màu mặc định & di trú tự động từ Indigo cũ sang Đỏ Đô Thầy Chí (#650f12)
-  App.resetAppearance();
-  assert.strictEqual(App.state.accentHex, '#650f12', 'Default accentHex must be #650f12');
-  assert.strictEqual(App.state.accentPreset, 'thaychi', 'Default accentPreset must be thaychi');
-  const crimsonScale = App.generateAccentScale('#650f12', false);
-  assert.strictEqual(crimsonScale['600'], '101 15 18', 'Crimson scale 600 stop must match exact #650f12 RGB');
-  assert.ok(crimsonScale._meta.primaryContrast >= 10, '#650f12 primary button contrast must exceed WCAG AAA (>=10:1)');
-
-  // Giả lập trình duyệt cũ lưu indigo mặc định chưa có cờ brandSyncedV2 -> tự động nâng cấp lên #650f12
+  // Kiểm tra bộ màu mặc định & di trú tự động từ Indigo / Đỏ Đô cũ sang Logo Ch1 Math (#0a5149)
   const memLs = {};
   global.localStorage = {
     getItem: (k) => (Object.prototype.hasOwnProperty.call(memLs, k) ? memLs[k] : null),
     setItem: (k, v) => { memLs[k] = String(v); },
     removeItem: (k) => { delete memLs[k]; }
   };
+  App.resetAppearance();
+  assert.strictEqual(App.state.accentHex, '#0a5149', 'Default accentHex must be #0a5149');
+  assert.strictEqual(App.state.accentPreset, 'ch1_logo', 'Default accentPreset must be ch1_logo');
+  const logoScale = App.generateAccentScale('#0a5149', false);
+  assert.strictEqual(logoScale['600'], '10 81 73', 'Ch1 Logo scale 600 stop must match exact #0a5149 RGB');
+  assert.ok(logoScale._meta.primaryContrast >= 7, '#0a5149 primary button contrast must achieve WCAG AAA (>=7:1)');
+
+  // Giả lập trình duyệt cũ lưu indigo/đỏ đô chưa có cờ brandSyncedV3 -> tự động nâng cấp lên #0a5149
+  delete memLs['ltac_shared_theme_v1'];
   App.state.accentHex = '#4f46e5';
   App.state.accentPreset = 'indigo';
   global.localStorage.setItem('thpt_appearance', JSON.stringify({ theme: 'light', accentHex: '#4f46e5', accentPreset: 'indigo' }));
   App.loadAppearance();
-  assert.strictEqual(App.state.accentHex, '#650f12', 'Legacy un-versioned indigo preference must auto-migrate to #650f12');
-  assert.strictEqual(App.state.accentPreset, 'thaychi', 'Legacy un-versioned preset must auto-migrate to thaychi');
+  assert.strictEqual(App.state.accentHex, '#0a5149', 'Legacy un-versioned indigo preference must auto-migrate to #0a5149');
+  assert.strictEqual(App.state.accentPreset, 'ch1_logo', 'Legacy un-versioned preset must auto-migrate to ch1_logo');
+
+  // Giả lập người dùng đã chủ động chọn lại Đỏ Đô Thầy Chí sau bản V3 -> giữ nguyên lựa chọn
+  global.localStorage.setItem('thpt_appearance', JSON.stringify({ brandSyncedV3: true, theme: 'light', accentHex: '#650f12', accentPreset: 'thaychi' }));
+  App.loadAppearance();
+  assert.strictEqual(App.state.accentHex, '#650f12', 'Explicit V3 thaychi selection must be preserved');
+  assert.strictEqual(App.state.accentPreset, 'thaychi', 'Explicit V3 thaychi preset must be preserved');
+  App.resetAppearance();
 
   // Kiểm tra CSS Vở kẻ ngang, con trỏ Retina WebP và các lớp đặc trưng (.ltac-topbar, .ltac-notebook-sheet, .ltac-crimson-banner, .hero-em-hl)
-  assert.ok(cssSrc.includes('--paper: #fbf7ef;') && cssSrc.includes('--rule: #d8e3ef;') && cssSrc.includes('--margin: #e8a9ab;'), 'app.css must define ruled math notebook paper tokens');
+  assert.ok(cssSrc.includes('--paper: #f5f9f8;') && cssSrc.includes('--rule: #d7e6e2;') && cssSrc.includes('--margin: #dfa3a9;'), 'app.css must define Ch1 Logo ruled math notebook paper tokens');
   assert.ok(cssSrc.includes('.ltac-topbar') && cssSrc.includes('.ltac-notebook-sheet') && cssSrc.includes('.ltac-crimson-banner') && cssSrc.includes('.hero-em-hl'), 'app.css must define synchronized LTAC layout classes');
   assert.ok(fs.existsSync(path.join(__dirname, '..', 'cursor', 'arrow.webp')) && fs.existsSync(path.join(__dirname, '..', 'cursor-text.svg')), 'Retina custom cursor assets must exist');
 
@@ -2334,7 +2342,79 @@ const PDFStorage = require('../js/pdf_storage.js');
   );
 
   console.log('[OK] Test 34 Passed: Separated Self-Reading Documents vs Curriculum Topics verified 100%.');
-  console.log('[OK] TẤT CẢ 34 BỘ TEST ĐÃ HOÀN TẤT VÀ ĐẠT 100%!');
+
+  // ==========================================
+  // TEST 35: Đồng bộ Màu Hai Web (ltac_shared_theme_v1), A11y Modal (role=dialog), Deep-link ?tab=btvn & Đồng bộ Nhãn UI
+  // ==========================================
+  console.log('--- TEST 35: Cross-Site Theme Sync, Modal A11y, ?tab=btvn Notice & Copy Sync ---');
+
+  // 35.1 Kiểm tra openModalElement gắn role="dialog" và aria-modal="true"
+  const attrs35 = {};
+  const mockModal35 = {
+    id: 'testA11yModal',
+    dataset: {},
+    setAttribute: (k, v) => { attrs35[k] = v; },
+    getAttribute: (k) => attrs35[k] || null,
+    addEventListener: () => {},
+    remove: () => {}
+  };
+  global.document.body.appendChild = (node) => node;
+  App.openModalElement(mockModal35);
+  assert.strictEqual(attrs35.role, 'dialog', 'openModalElement must set role="dialog"');
+  assert.strictEqual(attrs35['aria-modal'], 'true', 'openModalElement must set aria-modal="true"');
+
+  // 35.2 Kiểm tra đồng bộ màu 2 chiều qua ltac_shared_theme_v1
+  const syncLs = {};
+  global.localStorage = {
+    getItem: (k) => (Object.prototype.hasOwnProperty.call(syncLs, k) ? syncLs[k] : null),
+    setItem: (k, v) => { syncLs[k] = String(v); },
+    removeItem: (k) => { delete syncLs[k]; }
+  };
+  App.setAccentPreset('sigma_red');
+  const writtenBridge = JSON.parse(syncLs['ltac_shared_theme_v1'] || '{}');
+  assert.strictEqual(writtenBridge.source, 'site2', 'saveAppearance must write source=site2 to ltac_shared_theme_v1');
+  assert.strictEqual(writtenBridge.webHex.toLowerCase(), '#b50415', 'saveAppearance must mirror #b50415 into ltac_shared_theme_v1');
+  assert.strictEqual(writtenBridge.webId, 'ch1_sigma_red', 'saveAppearance must map sigma_red to site1 ch1_sigma_red');
+
+  // Giả lập Site 1 đổi màu sang Admin Navy (#1D4ED8) và nền tối -> Site 2 đọc đồng bộ
+  syncLs['ltac_shared_theme_v1'] = JSON.stringify({
+    source: 'site1',
+    updatedAt: Date.now() + 5000,
+    webId: 'dark_ch1',
+    webHex: '#0A5149',
+    webDark: true,
+    adminId: 'admin_navy',
+    adminHex: '#1D4ED8'
+  });
+  App.loadAppearance();
+  assert.strictEqual(App.state.accentHex, '#0a5149', 'Site 2 must adopt newer Site 1 webHex from ltac_shared_theme_v1');
+  assert.strictEqual(App.state.theme, 'dark', 'Site 2 must adopt dark mode from ltac_shared_theme_v1');
+  assert.strictEqual(App.state.adminAccentHex, '#1d4ed8', 'Site 2 must adopt adminHex from ltac_shared_theme_v1');
+  App.resetAppearance();
+
+  // 35.3 Kiểm tra thông báo đích đến ?tab=btvn trên màn hình đăng nhập & nhãn đồng bộ
+  App.state.currentUser = null;
+  App.state.loginTab = 'student';
+  App.state.deepLinkTab = 'btvn';
+  const btvnLoginView = { innerHTML: '' };
+  App.renderLoginView(btvnLoginView);
+  assert.ok(btvnLoginView.innerHTML.includes('id="deepLinkTargetNotice"'), 'Login view must display #deepLinkTargetNotice when ?tab=btvn is active');
+  assert.ok(btvnLoginView.innerHTML.includes('Bài tập về nhà (BTVN)'), 'Deep-link notice must name Bài tập về nhà (BTVN)');
+  assert.ok(!btvnLoginView.innerHTML.includes('Tài liệu PDF') && !btvnLoginView.innerHTML.includes('Kho tài liệu PDF'), 'Login view must use unified "Tài liệu" / "Kho tài liệu" labels without "PDF"');
+
+  // 35.4 Kiểm tra Modal Giới thiệu Thầy Chí đồng bộ đúng số nhóm lớp chuẩn (13 Nhóm Lớp)
+  let introModal35 = null;
+  global.document.body.appendChild = (node) => { introModal35 = node; return node; };
+  App.showTeacherIntroModal();
+  assert.ok(
+    introModal35 &&
+    introModal35.innerHTML.includes('Lịch 13 Nhóm Lớp') &&
+    !introModal35.innerHTML.includes('Lịch 10 Nhóm Lớp'),
+    'Teacher intro modal must match 13 canonical class groups'
+  );
+
+  console.log('[OK] Test 35 Passed: Cross-Site Theme Sync, Modal A11y, ?tab=btvn Notice & Copy Sync verified 100%.');
+  console.log('[OK] TẤT CẢ 35 BỘ TEST ĐÃ HOÀN TẤT VÀ ĐẠT 100%!');
 })().catch((err) => {
   console.error('[FAIL] Test suite failed:', err);
   process.exit(1);

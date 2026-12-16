@@ -8,23 +8,24 @@
   --font-hand: 'Patrick Hand', 'Segoe Print', cursive;
   --font-mono: 'JetBrains Mono', monospace;
 
-  /* Bảng màu Vở Ô Ly & Đỏ Đô Thầy Huỳnh Thanh Chí (Đồng bộ 1:1 với https://thanhchi113.github.io/) */
-  --ink: #650f12;
-  --ink-deep: #3d0709;
-  --ink-soft: #8f2c30;
-  --paper: #fbf7ef;
-  --paper-2: #f4ede0;
-  --rule: #d8e3ef;
-  --margin: #e8a9ab;
-  --text: #2a211f;
-  --muted: #6f625d;
-  --line: #e6dbcd;
-  --hl: #fff2a8;
-  --thaychi-ink: #650f12;
-  --thaychi-ink-deep: #3d0709;
-  --thaychi-ink-soft: #8f2c30;
-  --thaychi-paper: #fbf7ef;
-  --thaychi-paper-2: #f4ede0;
+  /* Bảng màu Vở Ô Ly & Logo Ch1 Math (Đồng bộ 1:1 với https://thanhchi113.github.io/) */
+  --ink: #0a5149;
+  --ink-deep: #063630;
+  --ink-soft: #198578;
+  --brand-accent: #b50415;
+  --paper: #f5f9f8;
+  --paper-2: #e8f1ee;
+  --rule: #d7e6e2;
+  --margin: #dfa3a9;
+  --text: #132623;
+  --muted: #4b635f;
+  --line: #cde0da;
+  --hl: #fff0a6;
+  --thaychi-ink: #0a5149;
+  --thaychi-ink-deep: #063630;
+  --thaychi-ink-soft: #198578;
+  --thaychi-paper: #f5f9f8;
+  --thaychi-paper-2: #e8f1ee;
 
   /* Custom Cursors Retina WebP + SVG text cursor đồng bộ từ Web giới thiệu */
   --cursor: -webkit-image-set(url(../cursor/arrow.webp) 1x, url(../cursor/arrow-2x.webp) 2x) 16 12, url(../cursor/arrow.webp) 16 12, default;
@@ -33,21 +34,21 @@
   --cursor-grabbing: -webkit-image-set(url(../cursor/grabbing.webp) 1x, url(../cursor/grabbing-2x.webp) 2x) 24 24, url(../cursor/grabbing.webp) 24 24, grabbing;
   --cursor-text: url(../cursor-text.svg) 12 12, text;
 
-  /* Default Accent Palette (Đỏ Đô Thầy Chí #650f12 — RGB triplets cho Tailwind alpha) */
-  --accent-50: 252 245 244;
-  --accent-100: 246 231 229;
-  --accent-200: 235 204 201;
-  --accent-300: 228 160 156;
-  --accent-400: 186 84 88;
-  --accent-500: 143 44 48;
-  --accent-600: 101 15 18;
-  --accent-700: 77 11 13;
-  --accent-800: 61 7 9;
-  --accent-900: 43 5 6;
-  --accent-950: 28 3 4;
+  /* Default Accent Palette (Logo Ch1 Math #0a5149 — RGB triplets cho Tailwind alpha) */
+  --accent-50: 238 248 246;
+  --accent-100: 218 240 235;
+  --accent-200: 179 221 213;
+  --accent-300: 125 194 182;
+  --accent-400: 66 159 146;
+  --accent-500: 25 133 120;
+  --accent-600: 10 81 73;
+  --accent-700: 8 66 59;
+  --accent-800: 6 54 48;
+  --accent-900: 4 38 34;
+  --accent-950: 2 24 21;
 
   /* Hệ biến màu Thanh cuộn đồng bộ theo Giao diện Vở Toán & Bộ màu chủ đạo */
-  --sb-track: #f4ede0;
+  --sb-track: var(--paper-2);
   --sb-thumb: rgb(var(--accent-500) / 0.72);
   --sb-thumb-hover: rgb(var(--accent-600) / 0.95);
   --sb-thumb-active: rgb(var(--accent-800));
@@ -591,14 +592,14 @@ body:not([data-theme="dark"]):not([data-theme="sepia"]) > #app > .bg-slate-100 {
 
 body:not([data-theme="dark"]):not([data-theme="sepia"]) .bg-white,
 body:not([data-theme="dark"]):not([data-theme="sepia"]) .bg-white\/95 {
-  background-color: #fffdf8 !important;
+  background-color: #ffffff !important;
   border-color: var(--line) !important;
   color: var(--text) !important;
 }
 
 body:not([data-theme="dark"]):not([data-theme="sepia"]) .bg-slate-50,
 body:not([data-theme="dark"]):not([data-theme="sepia"]) [class*="bg-slate-50/"] {
-  background-color: #faf4eb !important;
+  background-color: #f8fbfa !important;
   border-color: var(--line) !important;
 }
 
@@ -610,17 +611,17 @@ body:not([data-theme="dark"]):not([data-theme="sepia"]) [class*="bg-slate-100/"]
 
 body:not([data-theme="dark"]):not([data-theme="sepia"]) .bg-slate-200,
 body:not([data-theme="dark"]):not([data-theme="sepia"]) .bg-slate-200\/80 {
-  background-color: #eadfce !important;
+  background-color: #dce9e4 !important;
 }
 
 body:not([data-theme="dark"]):not([data-theme="sepia"]) .hover\:bg-slate-50:hover,
 body:not([data-theme="dark"]):not([data-theme="sepia"]) .hover\:bg-slate-100:hover,
 body:not([data-theme="dark"]):not([data-theme="sepia"]) .hover\:bg-slate-200:hover {
-  background-color: #efe4d3 !important;
+  background-color: #e3f0ec !important;
 }
 
 body:not([data-theme="dark"]):not([data-theme="sepia"]) [class*="from-slate-50"] {
-  background-image: linear-gradient(to right, #faf3e7, #fffdf8, #f9efec) !important;
+  background-image: linear-gradient(to right, #f2f8f6, #ffffff, rgb(var(--accent-50))) !important;
 }
 
 body:not([data-theme="dark"]):not([data-theme="sepia"]) .text-slate-950,
@@ -652,44 +653,44 @@ body:not([data-theme="dark"]):not([data-theme="sepia"]) .border-gray-200 {
 }
 
 body:not([data-theme="dark"]):not([data-theme="sepia"]) .border-slate-300 {
-  border-color: #d7c7b2 !important;
+  border-color: #b4cec6 !important;
 }
 
 body:not([data-theme="dark"]):not([data-theme="sepia"]) .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
 body:not([data-theme="dark"]):not([data-theme="sepia"]) .divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
-  border-color: #ece1d3 !important;
+  border-color: #dce9e4 !important;
 }
 
 body:not([data-theme="dark"]):not([data-theme="sepia"]) input:not([type="color"]):not([type="checkbox"]):not([type="radio"]),
 body:not([data-theme="dark"]):not([data-theme="sepia"]) select,
 body:not([data-theme="dark"]):not([data-theme="sepia"]) textarea {
-  background-color: #fffdf9 !important;
-  border-color: #d7c7b2 !important;
+  background-color: #ffffff !important;
+  border-color: #b4cec6 !important;
   color: var(--text) !important;
 }
 
 body:not([data-theme="dark"]):not([data-theme="sepia"]) input::placeholder,
 body:not([data-theme="dark"]):not([data-theme="sepia"]) textarea::placeholder {
-  color: #96877f !important;
+  color: #6b817d !important;
 }
 
 body:not([data-theme="dark"]):not([data-theme="sepia"]) .box-digit,
 body:not([data-theme="dark"]):not([data-theme="sepia"]) .math-key {
-  background-color: #fffdf9 !important;
-  border-color: #d4c3ad !important;
-  color: var(--ink-deep) !important;
+  background-color: #ffffff !important;
+  border-color: #b4cec6 !important;
+  color: rgb(var(--accent-800)) !important;
 }
 
 body:not([data-theme="dark"]):not([data-theme="sepia"]) .q-matrix-btn.unanswered {
   background-color: var(--paper-2) !important;
-  color: #544641 !important;
-  border-color: #dccbb6 !important;
+  color: #36504b !important;
+  border-color: #bcd3cc !important;
 }
 
 body:not([data-theme="dark"]):not([data-theme="sepia"]) .ui-select-popover {
-  background-color: #fffdf8 !important;
+  background-color: #ffffff !important;
   border-color: var(--line) !important;
-  box-shadow: 0 20px 44px -16px rgba(61, 7, 9, 0.28), 0 4px 12px -2px rgba(61, 7, 9, 0.08) !important;
+  box-shadow: 0 20px 44px -16px rgb(var(--accent-900) / 0.24), 0 4px 12px -2px rgb(var(--accent-900) / 0.08) !important;
 }
 
 body:not([data-theme="dark"]):not([data-theme="sepia"]) .ui-select-option:not(.is-selected) {
@@ -700,9 +701,9 @@ body:not([data-theme="dark"]):not([data-theme="sepia"]) .ui-select-option:not(.i
 .ltac-topbar {
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  background: rgba(251, 247, 239, 0.94);
-  border-bottom: 1px solid rgba(230, 219, 205, 0.95);
-  box-shadow: 0 6px 20px -14px rgba(45, 22, 18, 0.18);
+  background: rgba(245, 249, 248, 0.94);
+  border-bottom: 1px solid rgba(205, 224, 218, 0.95);
+  box-shadow: 0 6px 20px -14px rgb(var(--accent-900) / 0.16);
 }
 
 body[data-theme="sepia"] .ltac-topbar {
@@ -873,21 +874,42 @@ body[data-theme="dark"] .ltac-notebook-sheet::after {
   display: none;
 }
 
-/* Khối Banner Đỏ Đô & Ánh Vàng Học Thuật (.stats & .support trên Web giới thiệu) */
+/* Khối Banner Học Thuật Đồng Bộ Bộ Màu Chủ Đạo (.stats & .support trên Web giới thiệu) */
 .ltac-crimson-banner {
-  background-color: #3d0709;
+  background-color: rgb(var(--accent-800));
   background-image:
-    radial-gradient(120% 140% at 100% 0%, #7d1a1e 0%, transparent 58%),
+    radial-gradient(120% 140% at 100% 0%, rgb(var(--accent-500) / 0.65) 0%, transparent 58%),
     repeating-linear-gradient(to bottom, transparent 0 35px, rgba(255, 255, 255, 0.045) 35px 36px);
-  border: 1.5px solid #8e2329;
-  box-shadow: 0 20px 45px -14px rgba(61, 7, 9, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.16);
-  color: #f7ebe0;
+  border: 1.5px solid rgb(var(--accent-500) / 0.55);
+  box-shadow: 0 20px 45px -14px rgb(var(--accent-900) / 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  color: #edf7f5;
 }
 
 .ltac-admin-header {
-  background: linear-gradient(135deg, #3d0709 0%, #590d11 52%, #350608 100%);
-  border-bottom: 1px solid #7d1a1e;
-  box-shadow: 0 8px 24px -14px rgba(61, 7, 9, 0.55);
+  background: linear-gradient(135deg, rgb(var(--accent-900)) 0%, rgb(var(--accent-700)) 52%, rgb(var(--accent-950)) 100%);
+  border-bottom: 1px solid rgb(var(--accent-500) / 0.45);
+  box-shadow: 0 8px 24px -14px rgb(var(--accent-950) / 0.5);
+}
+
+/* Không gian Quản trị (Admin Studio) tách biệt sạch sẽ theo bộ màu Navy & Slate */
+body.is-admin-dashboard:not([data-theme="dark"])::before,
+body.is-admin-dashboard:not([data-theme="dark"])::after {
+  display: none;
+}
+
+body.is-admin-dashboard:not([data-theme="dark"]) {
+  background-color: #f1f5f9 !important;
+}
+
+body.is-admin-dashboard > #app .ltac-admin-header {
+  background: linear-gradient(135deg, var(--admin-hdr-1, #0f172a) 0%, var(--admin-hdr-2, #1e3a8a) 55%, var(--admin-hdr-3, #0f172a) 100%);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.35);
+  box-shadow: 0 8px 24px -14px rgba(15, 23, 42, 0.55);
+}
+
+.ltac-cd-tile {
+  background-color: rgb(var(--accent-800));
+  border-color: rgb(var(--accent-500) / 0.55);
 }
 
 @media (hover: hover) {
@@ -896,8 +918,8 @@ body[data-theme="dark"] .ltac-notebook-sheet::after {
   }
   .ltac-card-hover:hover {
     transform: translateY(-3px);
-    box-shadow: 0 1px 0 rgba(61, 7, 9, 0.05), 0 20px 44px -26px rgba(61, 7, 9, 0.42);
-    border-color: #d6c3ac !important;
+    box-shadow: 0 1px 0 rgb(var(--accent-900) / 0.05), 0 20px 44px -26px rgb(var(--accent-900) / 0.34);
+    border-color: rgb(var(--accent-300)) !important;
   }
 }
 
@@ -909,8 +931,8 @@ body[data-theme="dark"] .ltac-notebook-sheet::after {
   padding: 5px 14px 5px 7px;
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: #fffdf7;
-  color: var(--ink);
+  background: #ffffff;
+  color: rgb(var(--accent-700));
   font-size: 13px;
   font-weight: 600;
   text-decoration: none;

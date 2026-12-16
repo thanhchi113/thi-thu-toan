@@ -43,15 +43,28 @@ const App = {
   _memPdfCacheVer: {},
 
   ACCENT_PRESETS: [
-    { id: 'thaychi', name: 'Đỏ Đô Thầy Chí (Website)', hex: '#650f12' },
-    { id: 'indigo',  name: 'Chàm Cổ Điển',  hex: '#4f46e5' },
-    { id: 'ocean',   name: 'Xanh Đại Dương', hex: '#0284c7' },
-    { id: 'emerald', name: 'Ngọc Lục Bảo',   hex: '#059669' },
-    { id: 'violet',  name: 'Tím Hoàng Gia',  hex: '#7c3aed' },
-    { id: 'rose',    name: 'Đỏ Ruby',        hex: '#e11d48' },
-    { id: 'teal',    name: 'Xanh Cổ Vịt',    hex: '#0d9488' },
-    { id: 'amber',   name: 'Cam Hổ Phách',   hex: '#d97706' }
+    { id: 'ch1_logo',   name: 'Logo Ch1 Math',    hex: '#0a5149', site1Id: 'ch1_logo' },
+    { id: 'admin_navy', name: 'Admin Studio Navy', hex: '#1d4ed8', site1Id: 'admin_navy' },
+    { id: 'sigma_red',  name: 'Đỏ Sigma Ch1',     hex: '#b50415', site1Id: 'ch1_sigma_red' },
+    { id: 'thaychi',    name: 'Đỏ Đô Thầy Chí',   hex: '#650f12', site1Id: 'classic_notebook' },
+    { id: 'teal',       name: 'Xanh Ngọc Sáng',   hex: '#0d9488', site1Id: 'jade_bright' },
+    { id: 'ocean',      name: 'Xanh Đại Dương',   hex: '#0284c7', site1Id: 'cobalt_math' },
+    { id: 'emerald',    name: 'Rừng Thông Đậm',   hex: '#059669', site1Id: 'forest_pine' },
+    { id: 'indigo',     name: 'Chàm Cổ Điển',     hex: '#4f46e5', site1Id: null },
+    { id: 'violet',     name: 'Tím Hoàng Gia',    hex: '#7c3aed', site1Id: null }
   ],
+
+  SITE1_THEME_HEX_MAP: {
+    ch1_logo:         { hex: '#0a5149', dark: false, preset: 'ch1_logo' },
+    admin_navy:       { hex: '#1d4ed8', dark: false, preset: 'admin_navy' },
+    ch1_sigma_red:    { hex: '#b50415', dark: false, preset: 'sigma_red' },
+    jade_bright:      { hex: '#0d9488', dark: false, preset: 'teal' },
+    cobalt_math:      { hex: '#0284c7', dark: false, preset: 'ocean' },
+    forest_pine:      { hex: '#059669', dark: false, preset: 'emerald' },
+    classic_notebook: { hex: '#650f12', dark: false, preset: 'thaychi' },
+    dark_ch1:         { hex: '#0a5149', dark: true,  preset: 'ch1_logo' },
+    admin_dark_slate: { hex: '#1d4ed8', dark: true,  preset: 'admin_navy' }
+  },
 
   EXAM_LAYOUT_MODES: [
     {
@@ -127,8 +140,10 @@ const App = {
     activeSubmissionDetailId: null,
     activePart3Target: { qId: 1, boxIdx: 0 },
     theme: 'light',           // 'light' (Vở ô ly) | 'sepia' | 'dark'
-    accentHex: '#650f12',     // Mã màu chủ đạo (#650f12 — Đỏ Đô Thầy Chí)
-    accentPreset: 'thaychi',  // ID bộ màu chọn sẵn đồng bộ Web giới thiệu
+    accentHex: '#0a5149',     // Mã màu chủ đạo (#0a5149 — Logo Ch1 Math)
+    accentPreset: 'ch1_logo', // ID bộ màu chọn sẵn đồng bộ Web giới thiệu
+    adminAccentHex: '#1d4ed8',// Màu thanh tiêu đề Admin Studio đồng bộ trang /admin.html
+    deepLinkTab: '',          // Lưu ?tab=btvn|readings|... để hiển thị gợi ý đích đến ở màn hình đăng nhập
     contrast: 'normal',       // 'normal' (WCAG AA+) | 'high' (WCAG AAA)
     fontSizeDelta: 0,
 
@@ -529,6 +544,7 @@ const App = {
     const params = new URLSearchParams(window.location.search);
     let urlChanged = false;
     const tabParam = (params.get('tab') || '').toLowerCase().trim();
+    this.state.deepLinkTab = tabParam;
     if (tabParam === 'homeworks' || tabParam === 'homework' || tabParam === 'btvn') {
       this.state.studentMainTab = 'homeworks';
       if (tabParam === 'btvn' || tabParam === 'homework') this.state.studentHwKindFilter = 'homework';
@@ -580,14 +596,31 @@ const App = {
 
   openModalElement(modal, wasAlreadyOpen = false) {
     if (typeof document === 'undefined' || !modal) return;
+    if (typeof modal.setAttribute === 'function') {
+      if (!modal.getAttribute || !modal.getAttribute('role')) modal.setAttribute('role', 'dialog');
+      if (!modal.getAttribute || !modal.getAttribute('aria-modal')) modal.setAttribute('aria-modal', 'true');
+    }
+    const ds = modal.dataset || {};
+    const skipBackdrop = ['antiCheatModal', 'appSystemDialog'].includes(modal.id) || ds.noBackdropClose === '1';
+    if (!skipBackdrop && ds.backdropBound !== '1' && typeof modal.addEventListener === 'function') {
+      if (modal.dataset) modal.dataset.backdropBound = '1';
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) {
+          if (modal.id === 'createExamModal') this.cleanupUnusedPreuploads();
+          if (modal.id === 'addHomeworkModal') this.cleanupUnusedHwPreupload();
+          modal.remove();
+        }
+      });
+    }
     const prev = modal.id ? document.getElementById(modal.id) : null;
     if (prev) prev.remove();
     if (!prev && !wasAlreadyOpen) this.pushOverlayHistory();
     document.body.appendChild(modal);
   },
 
-  handleBrowserBackPop() {
+  handleBrowserBackPop(opts = {}) {
     if (typeof document === 'undefined') return false;
+    const fromEscape = Boolean(opts && opts.fromEscape);
     this._handlingPopState = true;
     try {
       this.closeCustomSelectPopover?.();
@@ -598,7 +631,8 @@ const App = {
         else sysDialog.remove();
         return true;
       }
-      const openModals = Array.from(document.querySelectorAll('[id$="Modal"]'));
+      const openModals = Array.from(document.querySelectorAll('[id$="Modal"]'))
+        .filter(m => !(fromEscape && m.id === 'antiCheatModal'));
       if (openModals.length > 0) {
         const topModal = openModals[openModals.length - 1];
         if (topModal.id === 'createExamModal') this.cleanupUnusedPreuploads();
@@ -612,6 +646,7 @@ const App = {
         this.toggleMobileDrawer();
         return true;
       }
+      if (fromEscape) return false;
       if (this.state.activeSubmissionDetailId) {
         this.goHome();
         return true;
@@ -643,6 +678,23 @@ const App = {
     if (typeof window !== 'undefined') {
       window.addEventListener('popstate', () => App.handleBrowserBackPop());
       window.addEventListener('scroll', () => App.syncScrollTopButtons(), { passive: true });
+      window.addEventListener('storage', (e) => {
+        if (!e || !e.key) return;
+        const themeKeys = [
+          'thpt_appearance',
+          'ltac_shared_theme_v1',
+          'lop_toan_anh_chi_web_theme_v1',
+          'lop_toan_anh_chi_user_theme_override_v1',
+          'lop_toan_anh_chi_admin_theme_v1',
+          'lop_toan_anh_chi_custom_palettes_v1'
+        ];
+        if (themeKeys.includes(e.key)) {
+          App.loadAppearance();
+          App.applyAppearance();
+          App.render();
+          App.refreshOpenThemeModal();
+        }
+      });
     }
 
     // Giám sát thoát màn hình trên điện thoại (App iOS / Android) & tự động tải đề mới khi mở lại App ngoài phòng thi
@@ -794,6 +846,17 @@ const App = {
         e.preventDefault();
         App.closeCustomSelectPopover();
         return;
+      }
+      if (e.key === 'Escape') {
+        const sysDialog = document.getElementById('appSystemDialog');
+        const closableModals = Array.from(document.querySelectorAll('[id$="Modal"]')).filter(m => m.id !== 'antiCheatModal');
+        const drawer = document.getElementById('mobileDrawer');
+        const hasDrawer = drawer && !drawer.classList.contains('hidden');
+        if (sysDialog || closableModals.length > 0 || hasDrawer) {
+          e.preventDefault();
+          App.handleBrowserBackPop({ fromEscape: true });
+          return;
+        }
       }
       const active = document.activeElement;
       if (active && active.tagName === 'SELECT' && !active.disabled && (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown')) {
@@ -3148,6 +3211,31 @@ const App = {
 
   generateAccentScale(hex, highContrast = false) {
     const cleanHex = this.normalizeHex(hex);
+    if (cleanHex === '#0a5149') {
+      const stops = {
+        50:  [238, 248, 246],
+        100: [218, 240, 235],
+        200: [179, 221, 213],
+        300: highContrast ? [153, 224, 212] : [125, 194, 182],
+        400: [66, 159, 146],
+        500: [25, 133, 120],
+        600: highContrast ? [7, 68, 61] : [10, 81, 73],
+        700: [8, 66, 59],
+        800: [6, 54, 48],
+        900: [4, 38, 34],
+        950: [2, 24, 21]
+      };
+      const result = {};
+      Object.keys(stops).forEach(k => {
+        result[k] = stops[k].join(' ');
+      });
+      result._meta = {
+        primaryHex: '#' + stops[600].map(v => v.toString(16).padStart(2, '0')).join(''),
+        primaryContrast: this.contrastRatio(stops[600], [255, 255, 255]),
+        darkTextContrast: this.contrastRatio(stops[300], [19, 28, 49])
+      };
+      return result;
+    }
     if (cleanHex === '#650f12') {
       const stops = {
         50:  [252, 245, 244],
@@ -3231,31 +3319,88 @@ const App = {
     return result;
   },
 
+  resolveSite1ThemeInfo(paletteId) {
+    if (!paletteId) return null;
+    if (this.SITE1_THEME_HEX_MAP && this.SITE1_THEME_HEX_MAP[paletteId]) {
+      return this.SITE1_THEME_HEX_MAP[paletteId];
+    }
+    try {
+      const rawCustom = localStorage.getItem('lop_toan_anh_chi_custom_palettes_v1');
+      if (rawCustom) {
+        const list = JSON.parse(rawCustom);
+        if (Array.isArray(list)) {
+          const found = list.find(p => p && p.id === paletteId);
+          if (found && (found.primary || found.ink)) {
+            const hex = this.normalizeHex(found.primary || found.ink);
+            const match = this.ACCENT_PRESETS.find(p => p.hex.toLowerCase() === hex);
+            return { hex, dark: Boolean(found.dark), preset: match ? match.id : 'custom' };
+          }
+        }
+      }
+    } catch (_) {}
+    return null;
+  },
+
   loadAppearance() {
     try {
       const raw = localStorage.getItem('thpt_appearance');
-      if (!raw) return;
-      const saved = JSON.parse(raw);
-      if (['light', 'sepia', 'dark'].includes(saved.theme)) this.state.theme = saved.theme;
-      if (['normal', 'high'].includes(saved.contrast)) this.state.contrast = saved.contrast;
-      const isLegacyDefaultIndigo = !saved.brandSyncedV2 && (
-        !saved.accentPreset ||
-        saved.accentPreset === 'indigo' ||
-        String(saved.accentHex || '').toLowerCase() === '#4f46e5'
-      );
-      if (isLegacyDefaultIndigo) {
-        this.state.accentHex = '#650f12';
-        this.state.accentPreset = 'thaychi';
-      } else if (saved.accentHex) {
-        this.state.accentHex = this.normalizeHex(saved.accentHex);
-        const match = this.ACCENT_PRESETS.find(p => p.hex.toLowerCase() === this.state.accentHex);
-        this.state.accentPreset = saved.accentPreset || (match ? match.id : 'custom');
+      const saved = raw ? JSON.parse(raw) : null;
+      const rawBridge = localStorage.getItem('ltac_shared_theme_v1');
+      const bridge = rawBridge ? JSON.parse(rawBridge) : null;
+
+      // Đọc màu Admin Studio đồng bộ từ Web Giới Thiệu (/admin.html)
+      let adminHex = '#1d4ed8';
+      if (bridge && bridge.adminHex) {
+        adminHex = this.normalizeHex(bridge.adminHex);
+      } else {
+        const s1AdminId = localStorage.getItem('lop_toan_anh_chi_admin_theme_v1');
+        const adminInfo = this.resolveSite1ThemeInfo(s1AdminId);
+        if (adminInfo && adminInfo.hex) adminHex = adminInfo.hex;
       }
-      if (typeof saved.fontSizeDelta === 'number') {
-        this.state.fontSizeDelta = Math.max(-2, Math.min(6, saved.fontSizeDelta));
+      this.state.adminAccentHex = adminHex;
+
+      if (saved && typeof saved === 'object') {
+        if (['light', 'sepia', 'dark'].includes(saved.theme)) this.state.theme = saved.theme;
+        if (['normal', 'high'].includes(saved.contrast)) this.state.contrast = saved.contrast;
+        const isLegacyPreLogo = !saved.brandSyncedV3 && (
+          !saved.accentPreset ||
+          saved.accentPreset === 'indigo' ||
+          saved.accentPreset === 'thaychi' ||
+          ['#4f46e5', '#650f12'].includes(String(saved.accentHex || '').toLowerCase())
+        );
+        if (isLegacyPreLogo) {
+          this.state.accentHex = '#0a5149';
+          this.state.accentPreset = 'ch1_logo';
+        } else if (saved.accentHex) {
+          this.state.accentHex = this.normalizeHex(saved.accentHex);
+          const match = this.ACCENT_PRESETS.find(p => p.hex.toLowerCase() === this.state.accentHex);
+          this.state.accentPreset = saved.accentPreset || (match ? match.id : 'custom');
+        }
+        if (typeof saved.fontSizeDelta === 'number') {
+          this.state.fontSizeDelta = Math.max(-2, Math.min(6, saved.fontSizeDelta));
+        }
+        if (['split', 'top-sheet', 'fast-entry', 'bottom-sheet'].includes(saved.examLayoutMode)) {
+          this.state.examLayoutMode = saved.examLayoutMode;
+        }
       }
-      if (['split', 'top-sheet', 'fast-entry', 'bottom-sheet'].includes(saved.examLayoutMode)) {
-        this.state.examLayoutMode = saved.examLayoutMode;
+
+      // Đồng bộ cùng nguồn gốc từ Website Chính (https://thanhchi113.github.io/) nếu mới hơn hoặc chưa có cài đặt riêng
+      const savedTs = (saved && typeof saved.updatedAt === 'number') ? saved.updatedAt : 0;
+      const bridgeTs = (bridge && typeof bridge.updatedAt === 'number') ? bridge.updatedAt : 0;
+      if (bridge && bridge.source === 'site1' && bridge.webHex && (!saved || bridgeTs >= savedTs)) {
+        const hex = this.normalizeHex(bridge.webHex);
+        const match = this.ACCENT_PRESETS.find(p => p.hex.toLowerCase() === hex);
+        this.state.accentHex = hex;
+        this.state.accentPreset = match ? match.id : 'custom';
+        this.state.theme = (bridge.webDark || bridge.mode === 'dark') ? 'dark' : (this.state.theme === 'sepia' ? 'sepia' : 'light');
+      } else if (!saved) {
+        const s1WebId = localStorage.getItem('lop_toan_anh_chi_user_theme_override_v1') || localStorage.getItem('lop_toan_anh_chi_web_theme_v1');
+        const webInfo = this.resolveSite1ThemeInfo(s1WebId);
+        if (webInfo && webInfo.hex) {
+          this.state.accentHex = webInfo.hex;
+          this.state.accentPreset = webInfo.preset;
+          this.state.theme = webInfo.dark ? 'dark' : 'light';
+        }
       }
     } catch (e) {
       // Bỏ qua nếu dữ liệu cũ lỗi định dạng
@@ -3264,8 +3409,11 @@ const App = {
 
   saveAppearance() {
     try {
+      const now = Date.now();
       localStorage.setItem('thpt_appearance', JSON.stringify({
         brandSyncedV2: true,
+        brandSyncedV3: true,
+        updatedAt: now,
         theme: this.state.theme,
         accentHex: this.state.accentHex,
         accentPreset: this.state.accentPreset,
@@ -3273,15 +3421,38 @@ const App = {
         fontSizeDelta: this.state.fontSizeDelta,
         examLayoutMode: this.getNormalizedExamLayoutMode()
       }));
+
+      // Ghi cầu nối cùng nguồn gốc để đồng bộ màu về https://thanhchi113.github.io/
+      let prevBridge = {};
+      try {
+        const rawB = localStorage.getItem('ltac_shared_theme_v1');
+        if (rawB) prevBridge = JSON.parse(rawB) || {};
+      } catch (_) {}
+      const matchedPreset = this.ACCENT_PRESETS.find(p => p.id === this.state.accentPreset);
+      let mappedSite1Id = matchedPreset && matchedPreset.site1Id ? matchedPreset.site1Id : null;
+      if (this.state.theme === 'dark') {
+        if (mappedSite1Id === 'ch1_logo') mappedSite1Id = 'dark_ch1';
+        else if (mappedSite1Id === 'admin_navy') mappedSite1Id = 'admin_dark_slate';
+      }
+      localStorage.setItem('ltac_shared_theme_v1', JSON.stringify({
+        ...prevBridge,
+        source: 'site2',
+        updatedAt: now,
+        webId: mappedSite1Id,
+        webHex: this.normalizeHex(this.state.accentHex || '#0a5149'),
+        webDark: this.state.theme === 'dark',
+        mode: this.state.theme || 'light'
+      }));
     } catch (e) {}
   },
 
   applyAppearance() {
-    const scale = this.generateAccentScale(this.state.accentHex || '#650f12', this.state.contrast === 'high');
+    const scale = this.generateAccentScale(this.state.accentHex || '#0a5149', this.state.contrast === 'high');
     this._lastAccentMeta = scale._meta;
     if (typeof document === 'undefined') return;
     const th = this.state.theme || 'light';
     const ct = this.state.contrast || 'normal';
+    const isAdminDash = Boolean(this.state.currentUser && this.state.currentUser.role === 'admin' && !this.isTeacherPreviewingAsStudent());
     if (document.documentElement && document.documentElement.setAttribute) {
       document.documentElement.setAttribute('data-theme', th);
       document.documentElement.setAttribute('data-contrast', ct);
@@ -3290,11 +3461,22 @@ const App = {
         ['50', '100', '200', '300', '400', '500', '600', '700', '800', '900', '950'].forEach(k => {
           document.documentElement.style.setProperty(`--accent-${k}`, scale[k]);
         });
+        const adminScale = this.generateAccentScale(this.state.adminAccentHex || '#1d4ed8', false);
+        document.documentElement.style.setProperty('--admin-hdr-1', '#0f172a');
+        document.documentElement.style.setProperty('--admin-hdr-2', `rgb(${adminScale['800']})`);
+        document.documentElement.style.setProperty('--admin-hdr-3', `rgb(${adminScale['950']})`);
       }
     }
     if (document.body && document.body.setAttribute) {
       document.body.setAttribute('data-theme', th);
       document.body.setAttribute('data-contrast', ct);
+      if (document.body.classList && typeof document.body.classList.toggle === 'function') {
+        document.body.classList.toggle('is-admin-dashboard', isAdminDash);
+      }
+    }
+    const metaTheme = typeof document.querySelector === 'function' ? document.querySelector('meta[name="theme-color"]') : null;
+    if (metaTheme && typeof metaTheme.setAttribute === 'function') {
+      metaTheme.setAttribute('content', isAdminDash ? (this.state.adminAccentHex || '#1d4ed8') : (scale._meta.primaryHex || '#0a5149'));
     }
   },
 
@@ -3406,8 +3588,8 @@ const App = {
 
   resetAppearance() {
     this.state.theme = 'light';
-    this.state.accentHex = '#650f12';
-    this.state.accentPreset = 'thaychi';
+    this.state.accentHex = '#0a5149';
+    this.state.accentPreset = 'ch1_logo';
     this.state.contrast = 'normal';
     this.state.fontSizeDelta = 0;
     this.saveAppearance();
@@ -3423,7 +3605,7 @@ const App = {
     const fontPct = Math.round(((16 + (this.state.fontSizeDelta || 0)) / 16) * 100) + '%';
 
     const themes = [
-      { id: 'light', title: 'Vở Toán (Mặc định)', desc: 'Giấy kem kẻ ngang chuẩn Web Thầy Chí', icon: 'fa-sun', previewBg: '#fbf7ef', previewCard: '#fffdf8', previewText: '#2a211f', previewBorder: '#e6dbcd' },
+      { id: 'light', title: 'Vở Toán (Mặc định)', desc: 'Giấy vở kẻ ngang đồng bộ Logo Ch1 Math', icon: 'fa-sun', previewBg: '#f5f9f8', previewCard: '#ffffff', previewText: '#132623', previewBorder: '#cde0da' },
       { id: 'sepia', title: 'Dịu mắt (Sepia)', desc: 'Giấy ấm đậm hơn chống mỏi mắt khi luyện lâu', icon: 'fa-book-open', previewBg: '#f4ecd8', previewCard: '#fdf9f0', previewText: '#241b10', previewBorder: '#d8c6a8' },
       { id: 'dark',  title: 'Tối (Dark)', desc: 'Nền tối sâu giảm chói ban đêm, tương phản cao', icon: 'fa-moon', previewBg: '#0b1120', previewCard: '#131c31', previewText: '#f8fafc', previewBorder: '#334155' }
     ];
@@ -3475,14 +3657,14 @@ const App = {
             </span>
           </div>
 
-          <div class="grid ${context === 'modal' ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2 sm:grid-cols-4 xl:grid-cols-7'} gap-2 mb-3">
+          <div class="grid ${context === 'modal' ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-2 sm:grid-cols-3 xl:grid-cols-5'} gap-2 mb-3">
             ${this.ACCENT_PRESETS.map(p => {
               const active = this.state.accentPreset === p.id;
               return `
                 <button type="button" data-preset-btn="${p.id}" id="${context}Preset_${p.id}" onclick="App.setAccentPreset('${p.id}')"
-                  class="px-2.5 py-2 rounded-xl border ${active ? 'border-indigo-500 ring-2 ring-indigo-500 bg-indigo-50/50' : 'border-slate-200 bg-white hover:bg-slate-50'} flex items-center gap-2 text-left transition cursor-pointer">
+                  class="px-2.5 py-2 rounded-xl border ${active ? 'border-indigo-500 ring-2 ring-indigo-500 bg-indigo-50/50' : 'border-slate-200 bg-white hover:bg-slate-50'} flex items-center gap-2 text-left transition cursor-pointer min-h-[40px]">
                   <span class="w-5 h-5 rounded-full shrink-0 shadow-xs border border-black/10" style="background:${p.hex};"></span>
-                  <span class="text-[11px] font-bold text-slate-800 leading-tight truncate">${p.name}</span>
+                  <span class="text-[11.5px] font-bold text-slate-800 leading-snug">${p.name}</span>
                 </button>
               `;
             }).join('')}
@@ -3590,7 +3772,7 @@ const App = {
           ${this.renderAppearanceControlsHtml('modal')}
         </div>
         <div class="px-4 sm:px-5 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
-          <span class="text-[11px] text-slate-500 min-w-0"><i class="fa-solid fa-floppy-disk text-indigo-600 mr-1"></i>Tự động lưu cho các phiên đăng nhập tiếp theo</span>
+          <span class="text-[11px] text-slate-500 min-w-0"><i class="fa-solid fa-floppy-disk text-indigo-600 mr-1"></i>Tự động lưu &amp; đồng bộ bộ màu giữa Web Giới Thiệu và Phòng Thi Ch1 Math</span>
           <button type="button" onclick="App.closeThemeModal()" class="px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer shrink-0">
             Hoàn tất
           </button>
@@ -3917,6 +4099,7 @@ const App = {
   // 4. Render Router chính
   render() {
     this.closeCustomSelectPopover();
+    this.applyAppearance();
     const appContainer = document.getElementById('app');
     if (!appContainer) return;
 
@@ -3989,8 +4172,8 @@ const App = {
     modal.id = 'publicCurriculumModal';
     modal.className = 'fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-5 bg-black/65 backdrop-blur-sm overflow-y-auto animate-fade-in';
     modal.innerHTML = `
-      <div class="bg-white rounded-2xl sm:rounded-3xl max-w-6xl w-full max-h-[92vh] flex flex-col border-2 border-[#650f12] shadow-2xl overflow-hidden my-1 sm:my-4">
-        <div class="px-4 sm:px-6 py-3.5 sm:py-4 ltac-admin-header text-[#fbf7ef] flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <div class="bg-white rounded-2xl sm:rounded-3xl max-w-6xl w-full max-h-[92vh] flex flex-col border-2 border-indigo-600 shadow-2xl overflow-hidden my-1 sm:my-4">
+        <div class="px-4 sm:px-6 py-3.5 sm:py-4 ltac-admin-header text-[#edf7f5] flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div class="flex items-center gap-3 min-w-0">
             <span class="ltac-brand-badge" style="height:34px;"><img src="icons/logo-ch1math.png" alt="Ch1 Math"></span>
             <div class="min-w-0">
@@ -4004,21 +4187,21 @@ const App = {
                 <i class="fa-solid fa-table"></i><span>Mở Google Sheet gốc</span>
               </a>
             ` : ''}
-            <button type="button" onclick="document.getElementById('publicCurriculumModal')?.remove()" class="w-8 h-8 rounded-full bg-white/15 hover:bg-rose-600 text-white flex items-center justify-center cursor-pointer border border-white/20">
+            <button type="button" onclick="document.getElementById('publicCurriculumModal')?.remove()" class="w-8 h-8 rounded-full bg-white/15 hover:bg-rose-600 text-white flex items-center justify-center cursor-pointer border border-white/20" aria-label="Đóng">
               <i class="fa-solid fa-xmark"></i>
             </button>
           </div>
         </div>
 
         ${(!u && publicItems.length === 0) ? `
-          <div class="p-4 sm:p-6 overflow-y-auto flex-1 space-y-5 bg-[#fbf7ef]/60">
+          <div class="p-4 sm:p-6 overflow-y-auto flex-1 space-y-5 bg-slate-50/70">
             <div class="p-4 sm:p-5 rounded-2xl bg-amber-50 border border-amber-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div class="flex items-start gap-3">
-                <div class="w-10 h-10 rounded-xl bg-[#650f12] text-[#ffe27d] flex items-center justify-center shrink-0">
+                <div class="w-10 h-10 rounded-xl bg-indigo-600 text-[#ffe27d] flex items-center justify-center shrink-0">
                   <i class="fa-solid fa-shield-halved text-base"></i>
                 </div>
                 <div class="text-xs sm:text-sm text-slate-800 space-y-1">
-                  <div class="font-extrabold text-[#3d0709]">Phân quyền bảo mật theo từng Khối lớp (Khối 10 · Khối 11 · Khối 12)</div>
+                  <div class="font-extrabold text-indigo-900">Phân quyền bảo mật theo từng Khối lớp (Khối 10 · Khối 11 · Khối 12)</div>
                   <p class="text-xs text-slate-600 leading-relaxed">
                     Hệ thống Bảng Sheet &amp; Cây Thư Mục được phân quyền riêng: <strong>Học sinh Khối 10 xem Khối 10, Học sinh Khối 11 xem Khối 11, Học sinh Khối 12 xem Khối 12</strong> (hoặc xem thêm Khối khác khi được <strong>Thầy Chí</strong> cấp quyền truy cập).
                   </p>
@@ -4027,16 +4210,16 @@ const App = {
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-              <div class="p-4 rounded-2xl bg-white border border-[#e6dbcd] shadow-2xs space-y-2">
+              <div class="p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-2">
                 <div class="flex items-center justify-between">
-                  <span class="px-2.5 py-0.5 rounded-lg bg-[#650f12] text-[#ffe27d] text-xs font-extrabold">KHỐI 12 · THPT QG</span>
+                  <span class="px-2.5 py-0.5 rounded-lg bg-indigo-600 text-[#ffe27d] text-xs font-extrabold">KHỐI 12 · THPT QG</span>
                   <span class="text-[11px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200"><i class="fa-solid fa-lock mr-1"></i>Chỉ HS Khối 12</span>
                 </div>
                 <div class="font-serif font-extrabold text-sm text-slate-900">6 Chương · 56 Phân Dạng Chuẩn GDPT 2018</div>
                 <p class="text-xs text-slate-500 leading-relaxed">Khảo sát hàm số, Vectơ &amp; Hệ trục Oxyz, Mẫu số liệu ghép nhóm, Nguyên hàm – Tích phân, Phương trình mặt phẳng – đường thẳng – mặt cầu &amp; Xác suất Bayes.</p>
               </div>
 
-              <div class="p-4 rounded-2xl bg-white border border-[#e6dbcd] shadow-2xs space-y-2">
+              <div class="p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-2">
                 <div class="flex items-center justify-between">
                   <span class="px-2.5 py-0.5 rounded-lg bg-[#0c625d] text-white text-xs font-extrabold">KHỐI 11 · CHUYÊN SÂU</span>
                   <span class="text-[11px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200"><i class="fa-solid fa-lock mr-1"></i>Chỉ HS Khối 11</span>
@@ -4045,7 +4228,7 @@ const App = {
                 <p class="text-xs text-slate-500 leading-relaxed">Lượng giác, Dãy số – CSC – CSN, Thống kê ghép nhóm, Quan hệ song song, Giới hạn – Liên tục, Mũ – Lôgarit, Quan hệ vuông góc – Khoảng cách – Thể tích, Xác suất &amp; Đạo hàm.</p>
               </div>
 
-              <div class="p-4 rounded-2xl bg-white border border-[#e6dbcd] shadow-2xs space-y-2">
+              <div class="p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-2">
                 <div class="flex items-center justify-between">
                   <span class="px-2.5 py-0.5 rounded-lg bg-[#1c4587] text-white text-xs font-extrabold">KHỐI 10 · NỀN TẢNG</span>
                   <span class="text-[11px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200"><i class="fa-solid fa-lock mr-1"></i>Chỉ HS Khối 10</span>
@@ -4055,20 +4238,25 @@ const App = {
               </div>
             </div>
 
-            <form onsubmit="event.preventDefault(); App.handlePublicModalLogin();" class="p-4 sm:p-5 rounded-2xl bg-white border-2 border-[#650f12]/25 shadow-sm max-w-xl mx-auto space-y-3">
-              <div class="text-xs sm:text-sm font-extrabold text-[#3d0709] flex items-center gap-2">
-                <i class="fa-solid fa-key text-[#650f12]"></i>
+            <p class="text-xs text-slate-600 text-center">
+              <i class="fa-solid fa-circle-info text-indigo-600 mr-1"></i>
+              Học sinh <strong>Khối 6 – 9</strong> đăng nhập trực tiếp tại màn hình Phòng Thi để nhận Đề thi, BTVN và Tài liệu theo từng nhóm lớp.
+            </p>
+
+            <form onsubmit="event.preventDefault(); App.handlePublicModalLogin();" class="p-4 sm:p-5 rounded-2xl bg-white border-2 border-indigo-200 shadow-sm max-w-xl mx-auto space-y-3">
+              <div class="text-xs sm:text-sm font-extrabold text-indigo-900 flex items-center gap-2">
+                <i class="fa-solid fa-key text-indigo-600"></i>
                 <span>Đăng nhập Mã Học Sinh để mở Bảng Sheet &amp; Cây Thư Mục Khối của em:</span>
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
                 <div class="sm:col-span-5">
-                  <input type="text" id="publicModalStudentId" required placeholder="Mã HS (VD: HS001, HS017, HS052)" oninput="App.forceUppercaseInput(this)" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono font-bold text-xs uppercase text-indigo-700 outline-none focus:border-indigo-600">
+                  <input type="text" id="publicModalStudentId" required placeholder="Mã HS (VD: HS001)" oninput="App.forceUppercaseInput(this)" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono font-bold text-xs uppercase text-indigo-700 outline-none focus:border-indigo-600">
                 </div>
                 <div class="sm:col-span-4">
                   <input type="password" id="publicModalStudentPass" required placeholder="Mật khẩu" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-xs outline-none focus:border-indigo-600">
                 </div>
                 <div class="sm:col-span-3">
-                  <button type="submit" class="w-full h-full py-2.5 px-3 rounded-xl bg-[#650f12] hover:bg-[#3d0709] text-white font-extrabold text-xs cursor-pointer inline-flex items-center justify-center gap-1.5">
+                  <button type="submit" class="w-full h-full py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs cursor-pointer inline-flex items-center justify-center gap-1.5">
                     <i class="fa-solid fa-unlock-keyhole"></i><span>Mở Kho</span>
                   </button>
                 </div>
@@ -4108,18 +4296,31 @@ const App = {
   renderLoginView(container) {
     const activeTab = this.state.loginTab === 'admin' ? 'admin' : 'student';
     const thMeta = this.getThemeMeta();
-    const swatchHex = (this._lastAccentMeta && this._lastAccentMeta.primaryHex) || this.state.accentHex || '#650f12';
+    const swatchHex = (this._lastAccentMeta && this._lastAccentMeta.primaryHex) || this.state.accentHex || '#0a5149';
+    const deepTab = String(this.state.deepLinkTab || '').toLowerCase().trim();
+    let deepLinkNoticeLabel = '';
+    if (deepTab === 'btvn' || deepTab === 'homework' || deepTab === 'homeworks') {
+      deepLinkNoticeLabel = 'Bài tập về nhà (BTVN)';
+    } else if (deepTab === 'readings' || deepTab === 'tailieu' || deepTab === 'reading') {
+      deepLinkNoticeLabel = 'Tài liệu tự đọc';
+    } else if (deepTab === 'grades') {
+      deepLinkNoticeLabel = 'Lịch sử & Điểm thi';
+    } else if (deepTab === 'rewards') {
+      deepLinkNoticeLabel = 'Điểm thưởng';
+    }
 
     container.innerHTML = `
       <div class="min-h-screen bg-slate-50 flex flex-col justify-between text-slate-900">
         <!-- Thanh Điều Hướng Cố Định Đồng Bộ 1:1 Với Website Giới Thiệu (https://thanhchi113.github.io/) -->
         <header class="ltac-topbar sticky top-0 z-30">
-          <div class="w-full max-w-[1220px] mx-auto px-3.5 sm:px-6 h-15 sm:h-[66px] py-2 flex items-center justify-between gap-3">
+          <div class="w-full max-w-[1220px] mx-auto px-3 sm:px-6 h-15 sm:h-[66px] py-2 flex items-center justify-between gap-2 sm:gap-3">
             <a href="https://thanhchi113.github.io/" target="_blank" rel="noopener noreferrer" class="ltac-brand min-w-0 sm:shrink-0" title="Website chính thức Thầy Huỳnh Thanh Chí — Lớp Toán Anh Chí">
               <span class="ltac-brand-badge"><img src="icons/logo-ch1math.png" alt="Ch1 Math"></span>
-              <span class="min-w-0 truncate">
-                <span class="ltac-brand-title truncate">Thầy Huỳnh Thanh Chí</span>
-                <span class="ltac-brand-sub truncate">Lớp Toán Anh Chí · Khối 6 – 12</span>
+              <span class="min-w-0">
+                <span class="ltac-brand-title hidden sm:block truncate">Thầy Huỳnh Thanh Chí</span>
+                <span class="ltac-brand-title sm:hidden text-[15px] leading-tight whitespace-nowrap">Ch1 Math</span>
+                <span class="ltac-brand-sub hidden sm:block truncate">Lớp Toán Anh Chí · Khối 6 – 12</span>
+                <span class="ltac-brand-sub sm:hidden text-[10.5px] whitespace-nowrap">Thầy Thanh Chí</span>
               </span>
             </a>
 
@@ -4157,23 +4358,23 @@ const App = {
           </div>
 
           <!-- Dải Lối Tắt Nhanh Trên Điện Thoại & Tablet (Đồng bộ .mobile-quick-nav của Web giới thiệu) -->
-          <div class="xl:hidden flex items-center gap-1.5 overflow-x-auto no-scrollbar px-3.5 sm:px-6 pb-2 text-xs">
-            <button type="button" onclick="App.showPublicCurriculumModal()" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#137333] text-white font-bold shrink-0 whitespace-nowrap cursor-pointer">
+          <div class="xl:hidden flex items-center gap-1.5 overflow-x-auto no-scrollbar px-3 sm:px-6 pb-2 text-xs">
+            <button type="button" onclick="App.showPublicCurriculumModal()" class="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1.5 rounded-full bg-[#137333] text-white font-bold shrink-0 whitespace-nowrap cursor-pointer">
               <i class="fa-solid fa-folder-tree text-[10px]"></i><span>Kho Phiếu &amp; Sheet</span>
             </button>
-            <a href="https://thanhchi113.github.io/#tra-cuu-diem" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-600 text-white font-bold shrink-0 whitespace-nowrap">
+            <a href="https://thanhchi113.github.io/#tra-cuu-diem" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1.5 rounded-full bg-indigo-600 text-white font-bold shrink-0 whitespace-nowrap">
               <i class="fa-solid fa-magnifying-glass text-[10px]"></i><span>Tra cứu điểm</span>
             </a>
-            <button type="button" onclick="App.showExamLayoutModal()" class="md:hidden inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-slate-200 text-slate-800 font-semibold shrink-0 whitespace-nowrap cursor-pointer">
+            <button type="button" onclick="App.showExamLayoutModal()" class="md:hidden inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1.5 rounded-full bg-white border border-slate-200 text-slate-800 font-semibold shrink-0 whitespace-nowrap cursor-pointer">
               <i class="fa-solid fa-table-columns text-indigo-600 text-[10px]"></i><span>Bố cục thi</span>
             </button>
-            <a href="https://thanhchi113.github.io/tai-lieu.html" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-slate-200 text-slate-800 font-semibold shrink-0 whitespace-nowrap">
-              <i class="fa-solid fa-book-open text-indigo-600 text-[10px]"></i><span>Tài liệu PDF</span>
+            <a href="https://thanhchi113.github.io/tai-lieu.html" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1.5 rounded-full bg-white border border-slate-200 text-slate-800 font-semibold shrink-0 whitespace-nowrap">
+              <i class="fa-solid fa-book-open text-indigo-600 text-[10px]"></i><span>Tài liệu</span>
             </a>
-            <a href="https://thanhchi113.github.io/#lop-hoc" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-slate-200 text-slate-800 font-semibold shrink-0 whitespace-nowrap">
+            <a href="https://thanhchi113.github.io/#lop-hoc" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1.5 rounded-full bg-white border border-slate-200 text-slate-800 font-semibold shrink-0 whitespace-nowrap">
               <i class="fa-regular fa-calendar text-indigo-600 text-[10px]"></i><span>Lịch các lớp</span>
             </a>
-            <a href="https://thanhchi113.github.io/" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-slate-200 text-slate-800 font-semibold shrink-0 whitespace-nowrap">
+            <a href="https://thanhchi113.github.io/" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1.5 rounded-full bg-white border border-slate-200 text-slate-800 font-semibold shrink-0 whitespace-nowrap">
               <i class="fa-solid fa-globe text-indigo-600 text-[10px]"></i><span>Web Giới Thiệu</span>
             </a>
           </div>
@@ -4286,10 +4487,17 @@ const App = {
                   <button type="button" id="tabStudentBtn" onclick="App.switchLoginTab('student')" class="h-10 rounded-full text-xs sm:text-sm flex items-center justify-center gap-2 transition cursor-pointer ${activeTab === 'student' ? 'bg-indigo-600 text-white font-extrabold shadow-xs' : 'text-slate-600 hover:text-slate-900 font-semibold'}">
                     <i class="fa-solid fa-user-graduate"></i><span>Học sinh</span>
                   </button>
-                  <button type="button" id="tabAdminBtn" onclick="App.switchLoginTab('admin')" class="h-10 rounded-full text-xs sm:text-sm flex items-center justify-center gap-2 transition cursor-pointer ${activeTab === 'admin' ? 'bg-[#3d0709] text-[#ffe27d] font-extrabold shadow-xs' : 'text-slate-600 hover:text-slate-900 font-semibold'}">
+                  <button type="button" id="tabAdminBtn" onclick="App.switchLoginTab('admin')" class="h-10 rounded-full text-xs sm:text-sm flex items-center justify-center gap-2 transition cursor-pointer ${activeTab === 'admin' ? 'bg-[#0f172a] text-amber-300 font-extrabold shadow-xs' : 'text-slate-600 hover:text-slate-900 font-semibold'}">
                     <i class="fa-solid fa-chalkboard-user"></i><span>Giáo viên</span>
                   </button>
                 </div>
+
+                ${(activeTab === 'student' && deepLinkNoticeLabel) ? `
+                  <div id="deepLinkTargetNotice" class="mb-3.5 px-3 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-semibold flex items-center gap-2">
+                    <i class="fa-solid fa-book-open-reader text-indigo-600 shrink-0"></i>
+                    <span>Sau khi đăng nhập sẽ mở thẳng mục <strong>${deepLinkNoticeLabel}</strong>.</span>
+                  </div>
+                ` : ''}
 
                 <!-- Form Học sinh -->
                 <form id="studentLoginForm" onsubmit="event.preventDefault(); App.handleStudentLogin();" class="space-y-4 ${activeTab === 'student' ? '' : 'hidden'}">
@@ -4362,7 +4570,7 @@ const App = {
                     </div>
                   </div>
 
-                  <button type="submit" class="ui-btn-lg w-full mt-2 text-[#ffe27d] bg-[#3d0709] hover:bg-[#650f12] border border-[#8e2329]">
+                  <button type="submit" class="ui-btn-lg w-full mt-2 text-amber-300 bg-[#0f172a] hover:bg-[#1e3a8a] border border-blue-500/40">
                     <span>Đăng Nhập Quản Trị Giáo Viên</span>
                     <i class="fa-solid fa-arrow-right text-xs"></i>
                   </button>
@@ -4414,7 +4622,7 @@ const App = {
                 <a href="https://thanhchi113.github.io/" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 hover:underline">Website chính thức</a>
                 <a href="https://thanhchi113.github.io/#lop-hoc" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 hover:underline">Lịch các lớp</a>
                 <a href="https://thanhchi113.github.io/#thanh-tich" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 hover:underline">Bảng vàng 9+</a>
-                <a href="https://thanhchi113.github.io/tai-lieu.html" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 hover:underline">Kho tài liệu PDF</a>
+                <a href="https://thanhchi113.github.io/tai-lieu.html" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 hover:underline">Kho tài liệu</a>
                 <a href="https://thanhchi113.github.io/#tra-cuu-diem" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 hover:underline">Tra cứu điểm</a>
               </div>
             </div>
@@ -4427,7 +4635,7 @@ const App = {
                   <span><strong>Zalo:</strong> ${this.TEACHER_PHONE}</span>
                 </a>
                 <a href="mailto:${this.ADMIN_RECOVERY_EMAIL}" class="ltac-contact-pill">
-                  <span class="w-6 h-6 rounded-full bg-[#650f12] text-white inline-flex items-center justify-center text-[11px] shrink-0"><i class="fa-solid fa-envelope"></i></span>
+                  <span class="w-6 h-6 rounded-full bg-indigo-600 text-white inline-flex items-center justify-center text-[11px] shrink-0"><i class="fa-solid fa-envelope"></i></span>
                   <span class="break-all"><strong>Email:</strong> ${this.ADMIN_RECOVERY_EMAIL}</span>
                 </a>
               </div>
@@ -4808,11 +5016,11 @@ const App = {
     ];
 
     return `
-      <div id="thptCountdownWidget" class="rounded-2xl bg-[#fffdf8] border border-[#e2d5c4] shadow-sm px-4 py-3.5 transition">
+      <div id="thptCountdownWidget" class="rounded-2xl bg-white border border-slate-200 shadow-sm px-4 py-3.5 transition">
         <!-- Dòng 1: Tiêu đề & Lựa chọn khóa xem gọn gàng vừa phải -->
         <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
           <div class="flex items-center gap-2 min-w-0">
-            <span class="w-7 h-7 rounded-lg bg-[#650f12] text-[#ffe27d] inline-flex items-center justify-center text-xs shrink-0 shadow-2xs">
+            <span class="w-7 h-7 rounded-lg bg-indigo-600 text-[#ffe27d] inline-flex items-center justify-center text-xs shrink-0 shadow-2xs">
               <i class="fa-regular fa-calendar-days"></i>
             </span>
             <div class="min-w-0">
@@ -4820,26 +5028,26 @@ const App = {
                 Thi THPT QG ${y} (${sched.cohort})
               </div>
               <div class="text-[11px] text-slate-500 truncate">
-                <span class="font-bold text-[#650f12]">${shortExamRange}</span>
+                <span class="font-bold text-indigo-700">${shortExamRange}</span>
                 · <span id="thptSourceBadge">${sched.status === 'official' ? 'QĐ 2308/QĐ-BGDĐT' : 'Khung Bộ GD&ĐT'}</span>
               </div>
             </div>
           </div>
 
-          <div class="flex items-center gap-1 shrink-0">
+          <div class="flex items-center gap-1 flex-wrap shrink-0">
             ${quickCohorts.map(item => `
               <button type="button" onclick="App.selectThptCountdownYear(${item.year})"
-                class="px-2 py-0.5 rounded-full text-[10.5px] font-extrabold transition cursor-pointer ${
+                class="min-h-[30px] px-2.5 py-1 rounded-full text-[11px] font-extrabold transition cursor-pointer ${
                   y === item.year
-                    ? 'bg-[#650f12] text-[#ffe27d] shadow-2xs'
-                    : 'bg-white text-slate-600 border border-slate-200 hover:border-[#650f12]/40'
+                    ? 'bg-indigo-600 text-[#ffe27d] shadow-2xs'
+                    : 'bg-white text-slate-600 border border-slate-200 hover:border-indigo-400'
                 }">
                 ${item.label}
               </button>
             `).join('')}
             <label for="thptYearSelect" class="sr-only">Chọn năm thi khác</label>
             <select id="thptYearSelect" onchange="App.selectThptCountdownYear(this.value)"
-              class="text-[10.5px] font-bold bg-white border border-slate-200 rounded-full px-1.5 py-0.5 text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#650f12] cursor-pointer"
+              class="min-h-[30px] text-[11px] font-bold bg-white border border-slate-200 rounded-full px-2 py-1 text-slate-700 focus:outline-none focus:ring-1 focus:ring-indigo-600 cursor-pointer"
               title="Tự tham chiếu lịch thi cho các năm khác">
               ${[2025, 2026, 2027, 2028, 2029, 2030, 2031, 2032, 2033, 2034, 2035].map(yr => `
                 <option value="${yr}" ${yr === y ? 'selected' : ''}>${yr}</option>
@@ -4851,28 +5059,28 @@ const App = {
         <!-- Dòng 2: Bộ đếm 4 ô gọn đẹp (Ngày · Giờ · Phút · Giây) -->
         ${snap.phase === 'upcoming' ? `
           <div id="thptCountdownTimer" class="grid grid-cols-4 gap-2 text-center">
-            <div class="rounded-xl bg-[#3d0709] text-white py-1.5 px-1 border border-[#8e2329]/80 shadow-2xs">
+            <div class="rounded-xl ltac-cd-tile text-white py-1.5 px-1 border shadow-2xs">
               <div id="thptCdDays" class="font-mono font-extrabold text-lg sm:text-xl text-[#ffe27d] leading-tight">${snap.days}</div>
-              <div class="text-[9.5px] font-bold uppercase tracking-wider text-[#f7ebe0]/90">Ngày</div>
+              <div class="text-[9.5px] font-bold uppercase tracking-wider text-white/90">Ngày</div>
             </div>
-            <div class="rounded-xl bg-[#3d0709] text-white py-1.5 px-1 border border-[#8e2329]/80 shadow-2xs">
+            <div class="rounded-xl ltac-cd-tile text-white py-1.5 px-1 border shadow-2xs">
               <div id="thptCdHours" class="font-mono font-extrabold text-lg sm:text-xl text-[#ffe27d] leading-tight">${pad2(snap.hours)}</div>
-              <div class="text-[9.5px] font-bold uppercase tracking-wider text-[#f7ebe0]/90">Giờ</div>
+              <div class="text-[9.5px] font-bold uppercase tracking-wider text-white/90">Giờ</div>
             </div>
-            <div class="rounded-xl bg-[#3d0709] text-white py-1.5 px-1 border border-[#8e2329]/80 shadow-2xs">
+            <div class="rounded-xl ltac-cd-tile text-white py-1.5 px-1 border shadow-2xs">
               <div id="thptCdMins" class="font-mono font-extrabold text-lg sm:text-xl text-[#ffe27d] leading-tight">${pad2(snap.minutes)}</div>
-              <div class="text-[9.5px] font-bold uppercase tracking-wider text-[#f7ebe0]/90">Phút</div>
+              <div class="text-[9.5px] font-bold uppercase tracking-wider text-white/90">Phút</div>
             </div>
-            <div class="rounded-xl bg-[#3d0709] text-white py-1.5 px-1 border border-[#8e2329]/80 shadow-2xs">
+            <div class="rounded-xl ltac-cd-tile text-white py-1.5 px-1 border shadow-2xs">
               <div id="thptCdSecs" class="font-mono font-extrabold text-lg sm:text-xl text-emerald-300 leading-tight">${pad2(snap.seconds)}</div>
-              <div class="text-[9.5px] font-bold uppercase tracking-wider text-[#f7ebe0]/90">Giây</div>
+              <div class="text-[9.5px] font-bold uppercase tracking-wider text-white/90">Giây</div>
             </div>
           </div>
         ` : `
           <div id="thptCountdownTimer" class="rounded-xl bg-slate-800 text-white py-2 px-3 text-center text-xs font-bold flex items-center justify-between gap-2">
             <span>Kỳ thi THPT QG ${y} (${sched.cohort}): ${shortExamRange}</span>
             <button type="button" onclick="App.selectThptCountdownYear(${this.getDefaultThptTargetYear()})"
-              class="px-2 py-0.5 rounded-lg bg-[#ffe27d] text-[#3d0709] font-extrabold text-[10.5px] shrink-0 cursor-pointer">
+              class="px-2.5 py-1 rounded-lg bg-[#ffe27d] text-slate-900 font-extrabold text-[11px] shrink-0 cursor-pointer">
               Về ${this.getDefaultThptTargetYear()}
             </button>
           </div>
@@ -4881,14 +5089,14 @@ const App = {
         <!-- Dòng 3: Chuyển nhanh mốc Môn Toán & Mở Bộ Lịch Chi Tiết / Nguồn Bộ GD&ĐT -->
         <div class="mt-2.5 pt-2 border-t border-dashed border-slate-200 flex items-center justify-between gap-2 text-[11px]">
           <button type="button" onclick="App.selectThptCountdownTargetMode('${mode === 'math_exam' ? 'exam_start' : 'math_exam'}')"
-            class="inline-flex items-center gap-1 font-bold ${mode === 'math_exam' ? 'text-[#137333]' : 'text-slate-600 hover:text-[#650f12]'} cursor-pointer truncate"
+            class="inline-flex items-center gap-1 font-bold ${mode === 'math_exam' ? 'text-[#137333]' : 'text-slate-600 hover:text-indigo-700'} cursor-pointer truncate"
             title="Bấm để chuyển mốc đếm ngược giữa Khai mạc 07:30 và Giờ thi Môn Toán 14:20">
             <i class="fa-solid ${mode === 'math_exam' ? 'fa-square-root-variable' : 'fa-clock'} text-[10px]"></i>
             <span class="truncate">${mode === 'math_exam' ? 'Mốc: Môn Toán (14:20)' : 'Mốc: Khai mạc (07:30)'}</span>
           </button>
 
           <button type="button" id="thptSourceModalBtn" onclick="App.showThptScheduleReferenceModal(${y})"
-            class="inline-flex items-center gap-1 font-extrabold text-[#650f12] hover:underline cursor-pointer shrink-0">
+            class="inline-flex items-center gap-1 font-extrabold text-indigo-700 hover:underline cursor-pointer shrink-0">
             <span>Lịch Tháng 06 &amp; Nguồn</span>
             <i class="fa-solid fa-arrow-right text-[10px]"></i>
           </button>
@@ -4993,31 +5201,31 @@ const App = {
     modal.id = 'thptScheduleRefModal';
     modal.className = 'fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto';
     modal.innerHTML = `
-      <div class="bg-[#fffdf8] border-2 border-[#650f12]/25 rounded-2xl max-w-3xl w-full shadow-2xl overflow-hidden my-auto">
-        <!-- Header Đỏ Đô Học Thuật -->
-        <div class="bg-[#3d0709] text-white px-4 sm:px-6 py-4 flex items-center justify-between gap-3">
+      <div class="bg-white border-2 border-indigo-200 rounded-2xl max-w-3xl w-full shadow-2xl overflow-hidden my-auto">
+        <!-- Header Đồng Bộ Bộ Màu Chủ Đạo -->
+        <div class="ltac-admin-header text-white px-4 sm:px-6 py-4 flex items-center justify-between gap-3">
           <div class="flex items-center gap-3 min-w-0">
-            <span class="w-10 h-10 rounded-xl bg-[#650f12] text-[#ffe27d] border border-[#ffe27d]/30 flex items-center justify-center shrink-0">
+            <span class="w-10 h-10 rounded-xl bg-white/15 text-[#ffe27d] border border-[#ffe27d]/30 flex items-center justify-center shrink-0">
               <i class="fa-regular fa-calendar-days text-lg"></i>
             </span>
             <div class="min-w-0">
               <h3 class="font-serif font-extrabold text-base sm:text-lg text-[#ffe27d] truncate">
                 Bộ Lịch &amp; Đếm Ngược Kỳ Thi THPT Quốc Gia ${focusYear} (${focusSched.cohort})
               </h3>
-              <p class="text-xs text-[#f7ebe0]/90 truncate">
+              <p class="text-xs text-white/85 truncate">
                 Căn cứ văn bản pháp quy Bộ GD&amp;ĐT (QĐ 2308/QĐ-BGDĐT) &amp; Tự tham chiếu các năm
               </p>
             </div>
           </div>
           <button type="button" onclick="document.getElementById('thptScheduleRefModal')?.remove()"
-            class="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center shrink-0 cursor-pointer">
+            class="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center shrink-0 cursor-pointer" aria-label="Đóng">
             <i class="fa-solid fa-xmark"></i>
           </button>
         </div>
 
         <div class="p-4 sm:p-6 space-y-5 max-h-[82dvh] overflow-y-auto text-xs sm:text-sm text-slate-700">
           <!-- Khối 0: Đồng Hồ Đếm Ngược 4 Ô & Tờ Lịch Tháng 06/<Năm> -->
-          <div class="rounded-2xl border-2 border-[#650f12]/20 bg-white p-4 space-y-3.5 shadow-2xs">
+          <div class="rounded-2xl border-2 border-indigo-100 bg-white p-4 space-y-3.5 shadow-2xs">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-1.5 flex-wrap">
                 ${[
@@ -5030,7 +5238,7 @@ const App = {
                   <button type="button" onclick="App.selectThptCountdownYear(${item.year}, true)"
                     class="px-2.5 py-1 rounded-full text-xs font-extrabold transition cursor-pointer ${
                       focusYear === item.year
-                        ? 'bg-[#650f12] text-[#ffe27d] shadow-2xs'
+                        ? 'bg-indigo-600 text-[#ffe27d] shadow-2xs'
                         : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                     }">
                     ${item.label}
@@ -5041,7 +5249,7 @@ const App = {
               <div class="inline-flex rounded-xl bg-slate-100 p-0.5 border border-slate-200 text-xs">
                 <button type="button" onclick="App.selectThptCountdownTargetMode('exam_start')"
                   class="px-2.5 py-1 rounded-lg font-bold cursor-pointer ${
-                    mode === 'exam_start' ? 'bg-[#3d0709] text-[#ffe27d]' : 'text-slate-600'
+                    mode === 'exam_start' ? 'bg-indigo-800 text-[#ffe27d]' : 'text-slate-600'
                   }">
                   Khai mạc (07:30)
                 </button>
@@ -5056,21 +5264,21 @@ const App = {
 
             ${snap.phase === 'upcoming' ? `
               <div class="grid grid-cols-4 gap-2 text-center">
-                <div class="rounded-xl bg-[#3d0709] text-white py-2.5 px-2 border border-[#8e2329]">
+                <div class="rounded-xl ltac-cd-tile text-white py-2.5 px-2 border">
                   <div id="thptModalCdDays" class="font-mono font-extrabold text-2xl sm:text-3xl text-[#ffe27d] leading-none">${snap.days}</div>
-                  <div class="text-[10px] font-bold uppercase tracking-wider text-[#f7ebe0] mt-1">Ngày</div>
+                  <div class="text-[10px] font-bold uppercase tracking-wider text-white/90 mt-1">Ngày</div>
                 </div>
-                <div class="rounded-xl bg-[#3d0709] text-white py-2.5 px-2 border border-[#8e2329]">
+                <div class="rounded-xl ltac-cd-tile text-white py-2.5 px-2 border">
                   <div id="thptModalCdHours" class="font-mono font-extrabold text-2xl sm:text-3xl text-[#ffe27d] leading-none">${pad2(snap.hours)}</div>
-                  <div class="text-[10px] font-bold uppercase tracking-wider text-[#f7ebe0] mt-1">Giờ</div>
+                  <div class="text-[10px] font-bold uppercase tracking-wider text-white/90 mt-1">Giờ</div>
                 </div>
-                <div class="rounded-xl bg-[#3d0709] text-white py-2.5 px-2 border border-[#8e2329]">
+                <div class="rounded-xl ltac-cd-tile text-white py-2.5 px-2 border">
                   <div id="thptModalCdMins" class="font-mono font-extrabold text-2xl sm:text-3xl text-[#ffe27d] leading-none">${pad2(snap.minutes)}</div>
-                  <div class="text-[10px] font-bold uppercase tracking-wider text-[#f7ebe0] mt-1">Phút</div>
+                  <div class="text-[10px] font-bold uppercase tracking-wider text-white/90 mt-1">Phút</div>
                 </div>
-                <div class="rounded-xl bg-[#3d0709] text-white py-2.5 px-2 border border-[#8e2329]">
+                <div class="rounded-xl ltac-cd-tile text-white py-2.5 px-2 border">
                   <div id="thptModalCdSecs" class="font-mono font-extrabold text-2xl sm:text-3xl text-emerald-300 leading-none">${pad2(snap.seconds)}</div>
-                  <div class="text-[10px] font-bold uppercase tracking-wider text-[#f7ebe0] mt-1">Giây</div>
+                  <div class="text-[10px] font-bold uppercase tracking-wider text-white/90 mt-1">Giây</div>
                 </div>
               </div>
             ` : `
@@ -5083,7 +5291,7 @@ const App = {
             <div class="grid grid-cols-1 md:grid-cols-12 gap-3 pt-1">
               <div class="md:col-span-6 rounded-xl bg-slate-50 border border-slate-200 p-3">
                 <div class="font-serif font-extrabold text-xs text-slate-900 mb-2">
-                  <i class="fa-solid fa-calendar-check text-[#650f12] mr-1"></i>Tờ Lịch Tháng 06/${focusYear}
+                  <i class="fa-solid fa-calendar-check text-indigo-600 mr-1"></i>Tờ Lịch Tháng 06/${focusYear}
                 </div>
                 <div class="grid grid-cols-7 gap-1 text-center text-[10px]">
                   ${['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map((wd, idx) => `
@@ -5093,13 +5301,16 @@ const App = {
                     if (cell.empty) return `<div class="py-1"></div>`;
                     let cls = 'bg-white text-slate-700 border-slate-200/70';
                     if (cell.role === 'procedure') cls = 'bg-teal-50 text-teal-900 border-teal-300 font-bold';
-                    if (cell.role === 'day1_math') cls = 'bg-[#650f12] text-[#ffe27d] border-[#3d0709] font-extrabold shadow-2xs';
+                    if (cell.role === 'day1_math') cls = 'bg-[#b50415] text-white border-[#8e0311] font-extrabold shadow-2xs';
                     if (cell.role === 'day2') cls = 'bg-indigo-600 text-white border-indigo-700 font-extrabold shadow-2xs';
                     if (cell.role === 'backup') cls = 'bg-amber-50 text-amber-900 border-amber-300 font-bold';
+                    const displayBadge = cell.role === 'day1_math'
+                      ? 'TOÁN'
+                      : (cell.role === 'backup' ? 'Dự bị' : cell.badge);
                     return `
-                      <div class="rounded-lg border py-1 px-0.5 flex flex-col items-center justify-center leading-tight ${cls}">
+                      <div class="rounded-lg border py-1 px-0.5 flex flex-col items-center justify-center leading-tight ${cls}" ${cell.badge ? `title="${this.escapeHtmlAttr(cell.badge)}"` : ''}>
                         <span class="text-[11px]">${cell.day}</span>
-                        ${cell.badge ? `<span class="text-[8px] leading-none mt-0.5 truncate max-w-full">${cell.badge}</span>` : ''}
+                        ${displayBadge ? `<span class="text-[8px] leading-none mt-0.5 whitespace-nowrap">${displayBadge}</span>` : ''}
                       </div>
                     `;
                   }).join('')}
@@ -5109,9 +5320,9 @@ const App = {
               <div class="md:col-span-6 space-y-1.5">
                 ${focusSched.sessions.map(s => `
                   <div class="rounded-xl p-2.5 border ${
-                    s.isMathDay ? 'bg-[#650f12]/5 border-[#650f12]/35' : 'bg-slate-50 border-slate-200'
+                    s.isMathDay ? 'bg-indigo-50/70 border-indigo-300' : 'bg-slate-50 border-slate-200'
                   }">
-                    <div class="flex items-center justify-between gap-2 text-xs font-extrabold ${s.isMathDay ? 'text-[#650f12]' : 'text-slate-800'}">
+                    <div class="flex items-center justify-between gap-2 text-xs font-extrabold ${s.isMathDay ? 'text-indigo-700' : 'text-slate-800'}">
                       <span>${s.fullDateLabel}</span>
                       <span class="font-mono text-[10.5px] px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700">${s.timeLabel}</span>
                     </div>
@@ -5124,9 +5335,9 @@ const App = {
           </div>
 
           <!-- Khối 1: Chi tiết Nguồn Pháp Quy của Năm Đang Chọn -->
-          <div class="rounded-2xl border-2 border-[#650f12]/25 bg-white p-4 space-y-2.5 shadow-2xs">
+          <div class="rounded-2xl border-2 border-indigo-200 bg-white p-4 space-y-2.5 shadow-2xs">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="font-serif font-extrabold text-sm sm:text-base text-[#650f12]">
+              <div class="font-serif font-extrabold text-sm sm:text-base text-indigo-700">
                 <i class="fa-solid fa-landmark mr-1.5"></i>Kỳ Thi Tốt Nghiệp THPT Quốc Gia Năm ${focusYear} (${focusSched.gradeLabel})
               </div>
               <span class="px-2.5 py-0.5 rounded-full text-xs font-extrabold ${
@@ -5204,7 +5415,7 @@ const App = {
                     const isCur = yr === this.getActiveThptCountdownYear();
                     const isOff = sc.status === 'official' || sc.status === 'official_custom';
                     return `
-                      <tr class="${isCur ? 'bg-[#650f12]/5 font-semibold' : 'hover:bg-slate-50'}">
+                      <tr class="${isCur ? 'bg-indigo-50/70 font-semibold' : 'hover:bg-slate-50'}">
                         <td class="py-2 px-3 whitespace-nowrap">
                           <div class="font-extrabold text-slate-900">Năm ${yr} (${sc.cohort})</div>
                           <div class="text-[10.5px] text-slate-500">${sc.gradeLabel}</div>
@@ -5213,7 +5424,7 @@ const App = {
                           ${this.formatIsoDateVn(sc.procedureDate, 'short')}
                         </td>
                         <td class="py-2 px-3">
-                          <div class="font-extrabold text-[#650f12]">
+                          <div class="font-extrabold text-indigo-700">
                             ${this.formatIsoDateVn(sc.examDay1, 'short')} &amp; ${this.formatIsoDateVn(sc.examDay2, 'short')}
                           </div>
                           <div class="text-[10.5px] text-slate-500">Toán: 14:20 chiều ${this.formatIsoDateVn(sc.examDay1, false)} · Dự phòng: ${this.formatIsoDateVn(sc.backupDate, false)}</div>
@@ -5232,7 +5443,7 @@ const App = {
                             class="px-2.5 py-1 rounded-lg text-[11px] font-extrabold cursor-pointer ${
                               isCur
                                 ? 'bg-[#137333] text-white'
-                                : 'bg-[#650f12] text-[#ffe27d] hover:opacity-90'
+                                : 'bg-indigo-600 text-[#ffe27d] hover:bg-indigo-700'
                             }">
                             ${isCur ? 'Đang chọn' : 'Chọn khóa này'}
                           </button>
@@ -5288,7 +5499,7 @@ const App = {
         </div>
       </div>
     `;
-    document.body.appendChild(modal);
+    this.openModalElement(modal, Boolean(existing));
   },
 
   saveCustomThptExamScheduleFromModal() {
@@ -13723,7 +13934,7 @@ const App = {
     const examsList = this.state.exams;
     if (!this.state.adminMainTab) this.state.adminMainTab = 'main';
     const thMeta = this.getThemeMeta();
-    const swatchHex = (this._lastAccentMeta && this._lastAccentMeta.primaryHex) || this.state.accentHex || '#650f12';
+    const swatchHex = (this._lastAccentMeta && this._lastAccentMeta.primaryHex) || this.state.accentHex || '#0a5149';
     const isCloudSyncing = this.state.cloudSyncStatus === 'syncing';
 
     container.innerHTML = `
@@ -21792,7 +22003,7 @@ const App = {
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
               <a href="${this.TEACHER_MAIN_WEB_URL}#lop-hoc" target="_blank" rel="noopener noreferrer" class="p-2.5 bg-white hover:bg-indigo-100/60 rounded-xl border border-indigo-100 text-slate-800 transition block">
                 <i class="fa-solid fa-calendar-days text-indigo-600 text-base mb-1 block"></i>
-                <span class="font-bold text-[11px]">Lịch 10 Nhóm Lớp</span>
+                <span class="font-bold text-[11px]">Lịch ${(this.DEFAULT_CLASS_GROUPS && this.DEFAULT_CLASS_GROUPS.length) || 13} Nhóm Lớp</span>
               </a>
               <a href="${this.TEACHER_MAIN_WEB_URL}#thanh-tich" target="_blank" rel="noopener noreferrer" class="p-2.5 bg-white hover:bg-amber-100/60 rounded-xl border border-amber-100 text-slate-800 transition block">
                 <i class="fa-solid fa-trophy text-amber-600 text-base mb-1 block"></i>
@@ -21823,7 +22034,7 @@ const App = {
             <button type="button" onclick="document.getElementById('teacherIntroModal').remove()" class="flex-1 sm:flex-none px-4 py-2.5 bg-white hover:bg-slate-100 text-slate-700 font-bold rounded-xl border border-slate-200 text-xs transition cursor-pointer">
               Đóng
             </button>
-            <a href="${this.TEACHER_MAIN_WEB_URL}" target="_blank" rel="noopener noreferrer" class="flex-1 sm:flex-none ui-btn bg-[#650f12] hover:bg-[#4a090b] text-white font-bold text-xs shadow-md shadow-red-950/20">
+            <a href="${this.TEACHER_MAIN_WEB_URL}" target="_blank" rel="noopener noreferrer" class="flex-1 sm:flex-none ui-btn bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-md">
               <i class="fa-solid fa-globe"></i>
               <span>Mở Website Chính Thức</span>
               <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
