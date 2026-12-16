@@ -1,4 +1,4 @@
-const CACHE_NAME = 'khao-thi-toan-shell-v35';
+const CACHE_NAME = 'khao-thi-toan-shell-v36';
 const PDF_CACHE_NAME = 'khao-thi-pdfs-v1';
 const SHELL_ASSETS = [
   './',
@@ -29,7 +29,15 @@ const SHELL_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS)).catch(() => {})
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.all(
+        SHELL_ASSETS.map((u) =>
+          fetch(new Request(u, { cache: 'no-cache' }))
+            .then((r) => (r && r.ok ? cache.put(u, r) : null))
+            .catch(() => {})
+        )
+      )
+    ).catch(() => {})
   );
   self.skipWaiting();
 });

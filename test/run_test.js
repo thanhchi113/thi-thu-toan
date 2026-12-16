@@ -1712,7 +1712,7 @@ const PDFStorage = require('../js/pdf_storage.js');
   const appJsLatest = fs.readFileSync(path.join(__dirname, '..', 'js', 'app.js'), 'utf8');
 
   assert.ok(/screens\s*:\s*\{\s*xs\s*:\s*['"]375px['"]/.test(indexHtmlSrc), 'index.html must define Tailwind xs: 375px breakpoint');
-  assert.ok(swSrc.includes("khao-thi-toan-shell-v35"), 'sw.js must bump shell cache to v35');
+  assert.ok(swSrc.includes("khao-thi-toan-shell-v36"), 'sw.js must bump shell cache to v36');
   assert.ok(cssSrc.includes('max-width: calc(100vw - 1rem)') && cssSrc.includes('max-width: min(100%, calc(100vw - 1.5rem))'), 'app.css must constrain popovers and modals within mobile viewport');
   assert.ok(cssSrc.includes(':where([id$="Modal"].fixed.inset-0:not(#previewPdfModal), #appSystemDialog.fixed.inset-0) > div'), 'app.css must use zero-specificity :where() fallback so desktop .max-w-* classes on modals are never overridden');
   assert.ok(cssSrc.includes('max-height: calc(100dvh'), 'app.css must constrain modal card height within viewport');
@@ -2414,7 +2414,112 @@ const PDFStorage = require('../js/pdf_storage.js');
   );
 
   console.log('[OK] Test 35 Passed: Cross-Site Theme Sync, Modal A11y, ?tab=btvn Notice & Copy Sync verified 100%.');
-  console.log('[OK] TẤT CẢ 35 BỘ TEST ĐÃ HOÀN TẤT VÀ ĐẠT 100%!');
+
+  // ==========================================
+  // TEST 36: Chống Stale Service Worker PWA (v36, no-cache precache, updateViaCache: none, controllerchange an toàn không cắt ngang bài thi)
+  // ==========================================
+  console.log('--- TEST 36: PWA Anti-Stale Service Worker & Exam-Safe Auto-Reload ---');
+
+  const sw36 = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
+  const app36 = fs.readFileSync(path.join(__dirname, '..', 'js', 'app.js'), 'utf8');
+  const html36 = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+
+  // 36.1 Kiểm tra sw.js: shell v36, precache no-cache, skipWaiting(), clients.claim()
+  assert.ok(sw36.includes("khao-thi-toan-shell-v36"), 'sw.js must use khao-thi-toan-shell-v36');
+  assert.ok(/new\s+Request\([^)]*cache\s*:\s*['"]no-cache['"]/.test(sw36), 'sw.js install precache must use new Request(..., { cache: "no-cache" })');
+  assert.ok(sw36.includes('self.skipWaiting()'), 'sw.js must call self.skipWaiting()');
+  assert.ok(sw36.includes('self.clients.claim()'), 'sw.js must call self.clients.claim()');
+
+  // 36.2 Kiểm tra index.html cache-bust ?v=20261217b trên css/app.css và toàn bộ js/*.js
+  assert.ok(html36.includes('css/app.css?v=20261217b'), 'index.html must load css/app.css?v=20261217b');
+  assert.ok(html36.includes('js/app.js?v=20261217b'), 'index.html must load js/app.js?v=20261217b');
+  assert.ok(!html36.includes('?v=20261217a'), 'index.html must not contain stale ?v=20261217a query strings');
+
+  // 36.3 Kiểm tra js/app.js đăng ký SW với updateViaCache: 'none', controllerchange có guard hadController + activeExam, visibilitychange update check
+  assert.ok(/register\(\s*['"]\.\/sw\.js['"]\s*,\s*\{\s*updateViaCache\s*:\s*['"]none['"]\s*\}\s*\)/.test(app36), 'initPwaSupport must register ./sw.js with { updateViaCache: "none" }');
+  assert.ok(app36.includes('hadController') && app36.includes("addEventListener('controllerchange'") && app36.includes('_pendingSwReload'), 'controllerchange must guard with hadController and activeExam (_pendingSwReload)');
+  assert.ok(app36.includes('_lastSwUpdateCheckAt') && app36.includes('_swRegistration?.update?.()'), 'visibilitychange must run throttled SW update check');
+
+  // 36.4 Kiểm tra hành vi runtime: đang thi KHÔNG reload ngay (gắn _pendingSwReload), thoát thi về goHome mới reload an toàn, và lần cài đầu (hadController=false) không reload
+  const prevWin36 = global.window;
+  const prevNavDesc36 = Object.getOwnPropertyDescriptor(global, 'navigator');
+  let swControllerHandler = null;
+  let swRegisterArgs = null;
+  let swUpdateCalls = 0;
+  let reloadCalls = 0;
+  const mockReg36 = { update: () => { swUpdateCalls++; return Promise.resolve(); } };
+  const setMockNav36 = (controllerVal) => {
+    Object.defineProperty(global, 'navigator', {
+      configurable: true,
+      writable: true,
+      value: {
+        serviceWorker: {
+          controller: controllerVal,
+          addEventListener: (evt, fn) => { if (evt === 'controllerchange') swControllerHandler = fn; },
+          register: (url, opts) => { swRegisterArgs = { url, opts }; return Promise.resolve(mockReg36); }
+        }
+      }
+    });
+  };
+  global.window = {
+    ...prevWin36,
+    location: { protocol: 'https:', search: '', pathname: '/thi-thu-toan/', hash: '', reload: () => { reloadCalls++; } },
+    addEventListener: () => {},
+    history: { replaceState: () => {} },
+    scrollTo: () => {}
+  };
+
+  // Trường hợp 1: Đã có controller trước đó (returning PWA user)
+  setMockNav36({ scriptURL: 'https://thanhchi113.github.io/thi-thu-toan/sw.js' });
+  App._swControllerBound = false;
+  App._pendingSwReload = false;
+  App._swRegistration = null;
+  App.state.activeExam = { id: 'EXAM-IN-PROGRESS' };
+  App.initPwaSupport();
+  await new Promise(r => setTimeout(r, 10));
+
+  assert.deepStrictEqual(swRegisterArgs, { url: './sw.js', opts: { updateViaCache: 'none' } }, 'register() must be called with ./sw.js and { updateViaCache: "none" }');
+  assert.strictEqual(App._swRegistration, mockReg36, '_swRegistration must be stored');
+  assert.strictEqual(swUpdateCalls, 1, 'reg.update() must be called after registration');
+  assert.strictEqual(typeof swControllerHandler, 'function', 'controllerchange listener must be attached');
+
+  // Khi đang thi: controllerchange tuyệt đối không được reload mà chỉ đánh dấu _pendingSwReload = true
+  swControllerHandler();
+  assert.strictEqual(reloadCalls, 0, 'Active exam must NEVER be interrupted by SW controllerchange reload');
+  assert.strictEqual(App._pendingSwReload, true, 'controllerchange during active exam must set _pendingSwReload = true');
+
+  // Sau khi kết thúc bài thi (activeExam = null) và gọi goHome() -> thực hiện reload an toàn 1 lần
+  App.state.activeExam = null;
+  App.goHome();
+  assert.strictEqual(reloadCalls, 1, 'goHome() outside active exam must flush _pendingSwReload via window.location.reload()');
+  assert.strictEqual(App._pendingSwReload, false, '_pendingSwReload must be cleared after reload');
+
+  // Kiểm tra trường hợp ngoài phòng thi: controllerchange reload ngay 1 lần (one-shot swReloading)
+  swControllerHandler();
+  assert.strictEqual(reloadCalls, 2, 'controllerchange outside active exam must reload immediately when hadController=true');
+  swControllerHandler();
+  assert.strictEqual(reloadCalls, 2, 'swReloading one-shot guard must prevent duplicate reload');
+
+  // Trường hợp 2: Lần đầu tiên mở trang (hadController=false) -> controllerchange không reload
+  swControllerHandler = null;
+  App._swControllerBound = false;
+  App._pendingSwReload = false;
+  setMockNav36(null);
+  App.initPwaSupport();
+  await new Promise(r => setTimeout(r, 10));
+  swControllerHandler();
+  assert.strictEqual(reloadCalls, 2, 'First-time SW activation (hadController=false) must NOT trigger reload');
+
+  // Khôi phục môi trường test
+  global.window = prevWin36;
+  if (prevNavDesc36) Object.defineProperty(global, 'navigator', prevNavDesc36);
+  else delete global.navigator;
+  App._swControllerBound = false;
+  App._pendingSwReload = false;
+  App._swRegistration = null;
+
+  console.log('[OK] Test 36 Passed: PWA Anti-Stale Service Worker & Exam-Safe Auto-Reload verified 100%.');
+  console.log('[OK] TẤT CẢ 36 BỘ TEST ĐÃ HOÀN TẤT VÀ ĐẠT 100%!');
 })().catch((err) => {
   console.error('[FAIL] Test suite failed:', err);
   process.exit(1);

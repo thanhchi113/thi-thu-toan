@@ -528,8 +528,23 @@ const App = {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
     }
     if ('serviceWorker' in navigator && /^https?:$/i.test(window.location.protocol)) {
-      navigator.serviceWorker.register('./sw.js')
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      if (!this._swControllerBound && typeof navigator.serviceWorker.addEventListener === 'function') {
+        this._swControllerBound = true;
+        let swReloading = false;
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          if (!hadController || swReloading) return;
+          if (this.state.activeExam) {
+            this._pendingSwReload = true;
+            return;
+          }
+          swReloading = true;
+          window.location.reload();
+        });
+      }
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
         .then((reg) => {
+          this._swRegistration = reg;
           if (reg && typeof reg.update === 'function') reg.update().catch(() => {});
         })
         .catch(() => {});
@@ -700,8 +715,22 @@ const App = {
     // Giám sát thoát màn hình trên điện thoại (App iOS / Android) & tự động tải đề mới khi mở lại App ngoài phòng thi
     document.addEventListener('visibilitychange', () => {
       if (!App.state.activeExam) {
-        if (!document.hidden && Date.now() - (App.state.cloudLastSyncedAt || 0) > 8000) {
-          App.syncFromCloud({ silent: true });
+        if (!document.hidden) {
+          if (App._pendingSwReload) {
+            App._pendingSwReload = false;
+            if (typeof window !== 'undefined' && window.location && typeof window.location.reload === 'function') {
+              window.location.reload();
+              return;
+            }
+          }
+          const now = Date.now();
+          if (now - (App._lastSwUpdateCheckAt || 0) >= 60000) {
+            App._lastSwUpdateCheckAt = now;
+            App._swRegistration?.update?.().catch(() => {});
+          }
+          if (now - (App.state.cloudLastSyncedAt || 0) > 8000) {
+            App.syncFromCloud({ silent: true });
+          }
         }
         return;
       }
@@ -9176,6 +9205,13 @@ const App = {
     if (this.state.activeExam) {
       this.confirmExitExam();
       return;
+    }
+    if (this._pendingSwReload) {
+      this._pendingSwReload = false;
+      if (typeof window !== 'undefined' && window.location && typeof window.location.reload === 'function') {
+        window.location.reload();
+        return;
+      }
     }
     document.querySelectorAll('[id$="Modal"], #appSystemDialog').forEach(el => el.remove());
     document.body.classList.remove('in-exam');
