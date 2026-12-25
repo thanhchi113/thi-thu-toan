@@ -1,4 +1,4 @@
-const CACHE_NAME = 'khao-thi-toan-shell-v36';
+const CACHE_NAME = 'khao-thi-toan-shell-v37';
 const PDF_CACHE_NAME = 'khao-thi-pdfs-v1';
 const SHELL_ASSETS = [
   './',
@@ -14,6 +14,8 @@ const SHELL_ASSETS = [
   './js/tex_question_parser.js',
   './js/math_renderer.js',
   './js/chibank_view.js',
+  './js/kt_api.js',
+  './js/kt_accounts.js',
   './js/app.js',
   './cursor-text.svg',
   './cursor/arrow.webp',

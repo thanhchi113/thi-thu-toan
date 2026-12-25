@@ -1,4 +1,11 @@
 // Test bộ chấm điểm theo thang điểm chuẩn Bộ GD&ĐT 2027
+// Mọi học sinh, tài khoản, mật khẩu trong tệp này đều là bịa. Bài thử không bao giờ gọi mạng thật.
+const chanMangThat = async (url) => { throw new TypeError(`Bài thử không được gọi mạng thật: ${String(url).split('?')[0]}`); };
+global.fetch = chanMangThat;
+// console.assert chỉ in cảnh báo chứ không làm hỏng bài thử, nên sai mà mã thoát vẫn 0: cho nó ném lỗi
+console.assert = (dung, loi) => { if (!dung) throw new Error(loi || 'Assertion failed'); };
+const { taoMayChuGia } = require('./may_chu_gia.js');
+const KT = require('../js/kt_api.js');
 const GradingSystem = require('../js/grading.js');
 
 const sampleExam = {
@@ -111,13 +118,18 @@ const upperVal = App.forceUppercaseInput(mockLoginInput);
 console.assert(upperVal === 'HS001' && mockLoginInput.value === 'HS001', 'Uppercase login input fail');
 console.assert(caretCaptured && caretCaptured[0] === 4 && caretCaptured[1] === 4, 'Uppercase cursor preserve fail');
 
-// Test 6: Danh sách học sinh Cấp 3 chính thức (HS001..HS079, mật khẩu 123) & đã xóa sạch dữ liệu/PDF nháp
+// Test 6: Tệp mẫu là tệp công khai nên phải rỗng: không học sinh, không tài khoản, không mật khẩu, không dữ liệu nháp
 const SeedData = require('../js/seed_data.js');
-console.assert(SeedData.students.length === 79, 'Expected 79 high school students');
-console.assert(SeedData.students[0].studentId === 'HS001' && SeedData.students[0].fullName === 'Quốc Việt', 'First student HS001 fail');
-console.assert(SeedData.students[78].studentId === 'HS079' && SeedData.students[78].fullName === 'Phan Quý', 'Last student HS079 fail');
-console.assert(SeedData.students.every((s, idx) => s.studentId === 'HS' + String(idx + 1).padStart(3, '0') && s.password === '123' && [10, 11, 12].includes(s.grade)), 'Student ID/password/grade cap 3 invariant fail');
+console.assert(Array.isArray(SeedData.students) && SeedData.students.length === 0, 'Public seed file must not contain any student');
+console.assert(!/password|mật khẩu\s*:/i.test(JSON.stringify(SeedData)), 'Public seed file must not contain any password');
+console.assert(!(SeedData.admin && SeedData.admin.username), 'Public seed file must not contain an admin account');
 console.assert(SeedData.exams.length === 0 && SeedData.homeworks.length === 0 && SeedData.submissions.length === 0, 'Draft exams/homeworks/submissions must be empty');
+
+// 79 học sinh bịa: Khối 12 có 10 em lớp 12B 2K9 và 6 em lớp 12A 2K9, còn lại Khối 11 và Khối 10
+const hocSinhBia = Array.from({ length: 79 }, (_, i) => {
+  const [grade, className] = i < 10 ? [12, '12B 2K9'] : (i < 16 ? [12, '12A 2K9'] : (i < 50 ? [11, '11B 2K10'] : [10, '10A 2K11']));
+  return { studentId: 'HS' + String(i + 1).padStart(3, '0'), fullName: `Học Sinh Thử ${i + 1}`, grade, className, status: 'active' };
+});
 
 // Khi BẬT warnOnExitExam: ghi nhận đúng 1 lần khi thoát, chống đếm trùng liên tiếp, và báo cảnh báo khi quay lại
 App.state.activeExam = { id: 'EXAM_TEST_GUARD', title: 'Đề kiểm tra' };
@@ -275,12 +287,12 @@ console.assert(parsedOcr.p3.length === 4 && parsedOcr.p3[0] === '12.5' && parsed
 console.assert(parsedOcr.p4.length === 1 && parsedOcr.p4[0] === 'x = 5' && parsedOcr.qPoints.p4[0] === '1', 'OCR P4 parse fail');
 
 // Test 10: Phân quyền & Phạm vi So sánh Kết quả của Học sinh (Chỉ Lớp mình hoặc Toàn khối mình, chỉ mở khi Admin bật)
-App.state.students = SeedData.students.map(s => ({ ...s }));
+App.state.students = hocSinhBia.map(s => ({ ...s }));
 App.state.exams = [
   { id: 'EX_K12_1', title: 'Đề Khối 12 - Đợt 1', roundLabel: 'Đợt 1', grade: 12, is_active: true },
   { id: 'EX_K11_1', title: 'Đề Khối 11 - Đợt 1', roundLabel: 'Đợt 1', grade: 11, is_active: true }
 ];
-const hs001 = App.state.students.find(s => s.studentId === 'HS001'); // Quốc Việt - K12 - 12B 2K9
+const hs001 = App.state.students.find(s => s.studentId === 'HS001'); // K12 - 12B 2K9
 const hs002 = App.state.students.find(s => s.studentId === 'HS002'); // K12 - 12B 2K9
 const hs12A = App.state.students.find(s => s.grade === 12 && s.className === '12A 2K9'); // K12 - lớp khác (12A 2K9)
 const hsK11 = App.state.students.find(s => s.grade === 11); // Khối 11
@@ -526,6 +538,58 @@ App.state.activeExam = null;
 const assert = require('assert');
 const PDFStorage = require('../js/pdf_storage.js');
 
+// Máy chủ giả làm đúng HOP_DONG.md, thay cho fetch tới Supabase
+const MK_GV = 'giao-vien-bia-2027';
+let manHinhTam = null;
+function moMayChu(options = {}) {
+  const mc = taoMayChuGia({ admins: [{ username: 'ADMIN', password: MK_GV, fullName: 'Giáo Viên Thử' }], ...options });
+  global.fetch = mc.fetch;
+  App._enableNodeCloudTest = true;
+  if (typeof document === 'undefined') global.document = manHinhTam = taoManHinh();
+  return mc;
+}
+
+// Màn hình giả: nhớ các hộp đang mở (theo id), ô nhập nào cần thì đặt sẵn trong oNhap
+function taoManHinh() {
+  const hop = new Map();
+  const oNhap = {};
+  const taoPhanTu = () => ({
+    id: '', className: '', innerHTML: '', style: { setProperty() {}, removeProperty() {} }, dataset: {}, value: '',
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    setAttribute() {}, getAttribute: () => '', removeAttribute() {},
+    addEventListener() {}, removeEventListener() {}, appendChild() {}, focus() {},
+    querySelector: () => null, querySelectorAll: () => [], closest: () => null,
+    remove() { if (hop.get(this.id) === this) hop.delete(this.id); }
+  });
+  const chon = (sel) => Array.from(hop.values()).filter(el => sel.split(',').some(p => {
+    const s = p.trim();
+    return s === `#${el.id}` || (s === '[id$="Modal"]' && el.id.endsWith('Modal'));
+  }));
+  const body = { ...taoPhanTu(), appendChild(el) { hop.set(el.id, el); } };
+  return {
+    hop, oNhap, body, documentElement: taoPhanTu(), head: taoPhanTu(), activeElement: null, hidden: false,
+    getElementById: (id) => hop.get(id) || (id in oNhap ? { ...taoPhanTu(), id, value: oNhap[id] } : null),
+    createElement: taoPhanTu,
+    querySelector: (sel) => chon(sel)[0] || null,
+    querySelectorAll: chon,
+    addEventListener() {}, removeEventListener() {}
+  };
+}
+async function dongMayChu() {
+  await App.pushAdminStateToCloud({ manual: false });
+  await App._syncFromCloudPromise;
+  await KT.logout();
+  App.leaveAccount('');
+  await App._publicInfoPromise;
+  App._enableNodeCloudTest = false;
+  App.state.publicInfo = null;
+  App._adminStashInRam = null;
+  App.resetDataState();
+  global.fetch = chanMangThat;
+  if (manHinhTam && global.document === manHinhTam) delete global.document;
+  manHinhTam = null;
+}
+
 (async () => {
   // 18.1 PDFStorage an toàn trong môi trường Node (không có indexedDB) & mặc định chặn gọi Server thật khi chạy unit test Node
   const nullBlob = await PDFStorage.getPdfBlob('EXAM-NONE');
@@ -560,20 +624,20 @@ const PDFStorage = require('../js/pdf_storage.js');
   assert.strictEqual(App.state.exams.length, 1, 'Existing local PC exam must remain intact');
 
   // 18.3 Chẩn đoán rõ ràng trên Điện thoại khi có đề Khối 11 đang mở nhưng HS001 thuộc Khối 12
-  App.state.currentUser = { role: 'student', studentId: 'HS001', fullName: 'Quốc Việt', grade: 12, className: '12A1' };
+  App.state.currentUser = { role: 'student', studentId: 'HS001', fullName: 'Học Sinh Thử 1', grade: 12, className: '12A1' };
   const mismatchHtml = App.renderStudentExamGridHtml([], []);
   assert(
     mismatchHtml.includes('Khối 11') && mismatchHtml.includes('HS001') && mismatchHtml.includes('studentEmptySyncBtn'),
     'Empty student grid must clearly explain grade/permission mismatch'
   );
 
-  // 18.4 Tự động tải file PDF idb: lên Supabase Storage và lưu khao_thi_state khi mở trang (Zero-Touch Auto Upload)
-  const origFetch = global.fetch;
+  // 18.4 Tự động tải file PDF idb: lên Supabase Storage và lưu lên máy chủ khi Giáo viên đăng nhập (Zero-Touch Auto Upload)
   const origGetPdfBlob = PDFStorage.getPdfBlob;
-  let mockServerState = { updated_at: 0, deleted_ids: [], exams: [], homeworks: [], students: [], settings: {} };
-  const mockUploadedPdfs = new Map();
-  const mockSubmissions = new Map();
-  const mockStudentUpdates = new Map();
+  const localPcExam = App.state.exams[0];
+  App.state.currentUser = null;
+  const mc18 = moMayChu({
+    students: [{ studentId: 'HS001', password: 'hoc-sinh-1', fullName: 'Học Sinh Thử 1', grade: 11, className: '11A1', status: 'active' }]
+  });
 
   PDFStorage.getPdfBlob = async (key) => {
     if (key === 'EXAM-LOCAL-PC') {
@@ -582,67 +646,23 @@ const PDFStorage = require('../js/pdf_storage.js');
     return null;
   };
 
-  global.fetch = async (url, opts = {}) => {
-    const u = String(url);
-    const method = (opts.method || 'GET').toUpperCase();
-    if (u.includes('/storage/v1/object/') && method === 'POST') {
-      const objName = u.split('/').pop();
-      mockUploadedPdfs.set(objName, opts.body);
-      return { ok: true, status: 200, text: async () => '' };
-    }
-    if (u.includes('/storage/v1/object/public/') && method === 'GET') {
-      const objName = u.split('/').pop().split('?')[0];
-      if (mockUploadedPdfs.has(objName)) {
-        return { ok: true, status: 200, blob: async () => mockUploadedPdfs.get(objName) };
-      }
-      return { ok: false, status: 404 };
-    }
-    if (u.includes('/rest/v1/khao_thi_state') && method === 'GET') {
-      return { ok: true, status: 200, json: async () => [mockServerState] };
-    }
-    if (u.includes('/rest/v1/khao_thi_state') && method === 'POST') {
-      mockServerState = JSON.parse(opts.body);
-      return { ok: true, status: 201, text: async () => '' };
-    }
-    if (u.includes('/rest/v1/khao_thi_submissions') && method === 'GET') {
-      return { ok: true, status: 200, json: async () => Array.from(mockSubmissions.values()) };
-    }
-    if (u.includes('/rest/v1/khao_thi_submissions') && method === 'POST') {
-      const row = JSON.parse(opts.body);
-      mockSubmissions.set(row.id, row);
-      return { ok: true, status: 201, text: async () => '' };
-    }
-    if (u.includes('/rest/v1/khao_thi_student_updates') && method === 'GET') {
-      return { ok: true, status: 200, json: async () => Array.from(mockStudentUpdates.values()) };
-    }
-    if (u.includes('/rest/v1/khao_thi_student_updates') && method === 'POST') {
-      const row = JSON.parse(opts.body);
-      mockStudentUpdates.set(row.student_id, row);
-      return { ok: true, status: 201, text: async () => '' };
-    }
-    return { ok: false, status: 404, text: async () => 'Not found' };
-  };
-
-  App._enableNodeCloudTest = true;
+  assert.strictEqual(await App.loginAdmin('admin', MK_GV), true, 'Teacher must sign in through the server');
+  App.state.exams = [localPcExam];
   await App.pushAdminStateToCloud({ manual: false });
-  assert.strictEqual(mockUploadedPdfs.size, 1, 'Local idb: PDF must be automatically uploaded to Supabase Storage');
+  assert.strictEqual(mc18.db.files.size, 1, 'Local idb: PDF must be automatically uploaded to Supabase Storage');
+  assert.ok(/^EXAM-LOCAL-PC_\d+_[a-z0-9]{10}\.pdf$/.test(Array.from(mc18.db.files.keys())[0]), 'Uploaded file name must carry random characters');
   assert(
     App.state.exams[0].pdf_url.startsWith(App.SUPABASE_URL + '/storage/v1/object/public/' + App.SUPABASE_BUCKET + '/'),
     'Exam pdf_url must automatically become public Supabase Storage CDN URL'
   );
   assert.strictEqual(App.hasLocalOnlyPdf(App.state.exams[0]), false, 'Uploaded exam must no longer be flagged local-only');
-  assert.strictEqual(mockServerState.exams.length, 1, 'khao_thi_state must contain the auto-saved exam');
+  assert.strictEqual(mc18.db.state.exams.length, 1, 'Server state must contain the auto-saved exam');
 
-  // 18.5 Điện thoại mới tinh (exams = []) mở trang tự động tải ngay Đề thi & PDF từ Server không cần bấm nút
+  // 18.5 Học sinh đăng nhập trên điện thoại mới tinh: tự động nhận ngay Đề thi & PDF từ Server không cần bấm nút
   const serverPdfUrl = App.state.exams[0].pdf_url;
-  App.state.exams = [];
-  App.state.homeworks = [];
-  App.state.submissions = [];
-  App.state.localStateUpdatedAt = 0;
-  App.state.unsyncedAdminChanges = false;
-  App.state.cloudLastSyncedAt = 0;
-
-  await App.syncFromCloud({ silent: true });
+  await App.logout();
+  assert.strictEqual(App.state.exams.length, 0, 'Logout must clear the exams of the previous user');
+  assert.strictEqual(await App.loginStudent(' hs001 ', 'hoc-sinh-1'), true, 'Student must sign in through the server');
   assert.strictEqual(App.state.exams.length, 1, 'Fresh mobile device must automatically receive server exam on syncFromCloud');
   assert.strictEqual(App.state.exams[0].pdf_url, serverPdfUrl, 'Mobile must receive exact Supabase Storage PDF URL');
 
@@ -656,7 +676,7 @@ const PDFStorage = require('../js/pdf_storage.js');
   const stuSub = {
     id: 'SUB-1730280999-HS001',
     studentId: 'HS001',
-    studentName: 'Quốc Việt',
+    studentName: 'Học Sinh Thử 1',
     examId: 'EXAM-LOCAL-PC',
     examTitle: 'Đề Ôn Tập Giữa Kỳ 1 - Mã Đề 05',
     submittedAt: '2026-10-30T04:00:00.000Z',
@@ -664,24 +684,23 @@ const PDFStorage = require('../js/pdf_storage.js');
     scoreResult: { totalScore: 10, maxTotal: 10, rank: 'Xuất sắc', part1: { score: 10 }, part2: { score: 0 }, part3: { score: 0 } },
     answers: { part1: { 1: 'B' }, part2: {}, part3: {}, part4: {} }
   };
-  await App.pushStudentSubmissionToCloud(stuSub, {
-    studentId: 'HS001',
-    fullName: 'Quốc Việt',
-    password: '999',
-    updatedAt: '2026-10-30T04:01:00.000Z'
-  });
-  assert.strictEqual(mockSubmissions.size, 1, 'Student submission must auto-save to khao_thi_submissions');
-  assert.strictEqual(mockStudentUpdates.size, 1, 'Student profile update must auto-save to khao_thi_student_updates');
+  await App.pushStudentSubmissionToCloud(stuSub, { studentId: 'HS001', nickname: 'Biệt Danh Mới' });
+  assert.strictEqual(mc18.db.submissions.size, 1, 'Student submission must auto-save to the server');
+  assert.strictEqual(mc18.db.studentUpdates.size, 1, 'Student profile update must auto-save to the server');
+  assert.strictEqual((await KT.changePassword('hoc-sinh-1', 'hoc-sinh-1b')).ok, true, 'Student can change own password');
 
-  App.state.submissions = [];
-  await App.syncFromCloud({ silent: true });
+  await App.logout();
+  await App.loginAdmin('ADMIN', MK_GV);
   assert.strictEqual(App.state.submissions.length, 1, 'Teacher must receive student submission automatically');
   const syncedHs001 = App.state.students.find(s => s.studentId === 'HS001');
-  assert.strictEqual(syncedHs001 && syncedHs001.password, '999', 'Teacher must receive student updated password automatically');
+  assert.strictEqual(syncedHs001 && syncedHs001.nickname, 'Biệt Danh Mới', 'Teacher must receive student profile update automatically');
+  assert.ok(!('password' in syncedHs001), 'Teacher must never receive any password');
+  assert.strictEqual(App.getAccountStatus('student', 'HS001').key, 'ok', 'Teacher sees account status instead of the password');
+  assert.strictEqual(mc18.docThang.length, 0, 'No request may touch the tables directly');
 
   // 18.7 Tombstone deletedIds xóa sạch đề đã bị Giáo viên gỡ bỏ & QR URL chuẩn tắc
   App.mergeCloudState({
-    updatedAt: mockServerState.updated_at + 5000,
+    updatedAt: mc18.db.state.updatedAt + 5000,
     deletedIds: ['EXAM-LOCAL-PC'],
     exams: []
   });
@@ -690,11 +709,8 @@ const PDFStorage = require('../js/pdf_storage.js');
   const qrClean = App.getRecommendedAppUrl({ protocol: 'https:', hostname: 'thanhchi113.github.io', origin: 'https://thanhchi113.github.io', pathname: '/thi-thu-toan/' }, 'android');
   assert.strictEqual(qrClean.url, 'https://thanhchi113.github.io/thi-thu-toan/?install=android', 'QR URL must match clean canonical URL without manual cloud params');
 
-  App._enableNodeCloudTest = false;
   PDFStorage.getPdfBlob = origGetPdfBlob;
-  global.fetch = origFetch;
-  App.state.currentUser = null;
-  App.state.deletedIds = [];
+  await dongMayChu();
 
   console.log('[OK] Test 18 Passed: Zero-touch Supabase auto-upload & mobile sync verified.');
 
@@ -953,14 +969,14 @@ const PDFStorage = require('../js/pdf_storage.js');
 
   // 21.2 Tìm kiếm nhanh học sinh có dấu / không dấu / mã HS ở cả Bảng Tích Điểm và Sổ Điểm Tổng Hợp + Cộng/Trừ điểm tùy chỉnh
   App.state.students = [
-    App.normalizeStudentRecord({ studentId: 'HS001', fullName: 'Quốc Việt', className: '12B 2K9', grade: 12 }),
-    App.normalizeStudentRecord({ studentId: 'HS055', fullName: 'Hồ Kiên', className: '10A 2K11', grade: 10 }),
-    App.normalizeStudentRecord({ studentId: 'HS080', fullName: 'Vy Nhã', className: '11A1', grade: 11 })
+    App.normalizeStudentRecord({ studentId: 'HS001', fullName: 'Đỗ Thử Nghiệm', className: '12B 2K9', grade: 12 }),
+    App.normalizeStudentRecord({ studentId: 'HS055', fullName: 'Hồ Giả Định', className: '10A 2K11', grade: 10 }),
+    App.normalizeStudentRecord({ studentId: 'HS080', fullName: 'Lý Ví Dụ', className: '11A1', grade: 11 })
   ];
-  App.state.adminRewardStudentSearch = 'quoc viet';
+  App.state.adminRewardStudentSearch = 'do thu nghiem';
   const rwFiltered = App.getFilteredRewardStudentRows();
   assert.strictEqual(rwFiltered.length, 1, 'Accent-insensitive reward student search must find 1 match');
-  assert.strictEqual(rwFiltered[0].student.studentId, 'HS001', 'Accent-insensitive reward student search must find Quốc Việt');
+  assert.strictEqual(rwFiltered[0].student.studentId, 'HS001', 'Accent-insensitive reward student search must find HS001');
 
   assert.strictEqual(App.applyCustomStudentBonus('HS001', 1, 25), true, 'Custom +25 bonus must succeed');
   assert.strictEqual(App.getStudentRewardStats('HS001').bonusPoints, 25, 'HS001 bonusPoints must be 25');
@@ -970,53 +986,41 @@ const PDFStorage = require('../js/pdf_storage.js');
 
   App.state.adminGradeFilter = 'ALL';
   App.state.adminClassFilter = 'ALL';
-  App.state.adminGradebookSearch = 'ho kien';
+  App.state.adminGradebookSearch = 'ho gia dinh';
   const gbByNoAccent = App.getFilteredGradebookStudents();
   assert.strictEqual(gbByNoAccent.length, 1, 'Gradebook search without accents must find 1 match');
-  assert.strictEqual(gbByNoAccent[0].studentId, 'HS055', 'Gradebook search without accents must find Hồ Kiên');
+  assert.strictEqual(gbByNoAccent[0].studentId, 'HS055', 'Gradebook search without accents must find HS055');
 
   App.state.adminGradebookSearch = 'hs080';
   const gbById = App.getFilteredGradebookStudents();
   assert.strictEqual(gbById.length, 1, 'Gradebook search by studentId must find 1 match');
-  assert.strictEqual(gbById[0].fullName, 'Vy Nhã', 'Gradebook search by studentId must find HS080');
+  assert.strictEqual(gbById[0].fullName, 'Lý Ví Dụ', 'Gradebook search by studentId must find HS080');
   App.state.adminGradebookSearch = '';
 
   // 21.3 Bảo vệ chống ghi đè mất đề thi trên Server khi tab chưa sync lần đầu (!cloudLastSyncedAt)
-  let pushedStateBody = null;
-  const prevFetch = global.fetch;
-  global.fetch = async (url, opts = {}) => {
-    const u = String(url);
-    if (opts.method === 'POST' && u.includes('/khao_thi_state')) {
-      pushedStateBody = JSON.parse(opts.body);
-      return { ok: true, status: 201, text: async () => '' };
-    }
-    if (u.includes('/khao_thi_state?id=eq.main')) {
-      return {
-        ok: true,
-        json: async () => [{
-          updated_at: 1000,
-          deleted_ids: [],
-          exams: [{ id: 'EXAM-SERVER-EXISTING', title: 'ÔN TẬP GK1 11 ĐỀ 5', grade: 11, category: 'GK1', is_active: true, part1: [], part2: [], part3: [], part4: [] }],
-          homeworks: [],
-          students: [],
-          settings: {}
-        }]
-      };
-    }
-    return { ok: true, json: async () => [] };
-  };
-  App._enableNodeCloudTest = true;
+  const mc21 = moMayChu({
+    exams: [{ id: 'EXAM-SERVER-EXISTING', title: 'ÔN TẬP GK1 11 ĐỀ 5', grade: 11, category: 'GK1', is_active: true, part1: [], part2: [], part3: [], part4: [] }]
+  });
+  mc21.db.state.updatedAt = 1000;
+  await App.loginAdmin('ADMIN', MK_GV);
   App.state.cloudLastSyncedAt = 0;
   App.state.deletedIds = [];
   App.state.unsyncedAdminChanges = true;
   App.state.localStateUpdatedAt = 2000;
   App.state.exams = [{ id: 'EXAM-NEW-LOCAL', title: 'ÔN TẬP GK1 11 ĐỀ 4', grade: 11, category: 'GK1', is_active: true, part1: [], part2: [], part3: [], part4: [] }];
-  await App.pushAdminStateToCloud({ manual: false });
-  assert.ok(pushedStateBody && Array.isArray(pushedStateBody.exams), 'Must push merged state');
-  const pushedExamIds = pushedStateBody.exams.map(e => e.id);
+  assert.strictEqual(await App.pushAdminStateToCloud({ manual: false }), true, 'Must push merged state');
+  const pushedExamIds = mc21.db.state.exams.map(e => e.id);
   assert.ok(pushedExamIds.includes('EXAM-NEW-LOCAL') && pushedExamIds.includes('EXAM-SERVER-EXISTING'), 'pushAdminStateToCloud must preserve existing server exams when !cloudLastSyncedAt');
-  App._enableNodeCloudTest = false;
-  global.fetch = prevFetch;
+  // Mất mạng ngay lúc chưa tải được bản nào: thà chưa đẩy còn hơn ghi đè đề trên máy chủ
+  App.state.cloudLastSyncedAt = 0;
+  App.state.exams = [];
+  App.state.unsyncedAdminChanges = true;
+  mc21.matMang(true);
+  assert.strictEqual(await App.pushAdminStateToCloud({ manual: false }), false, 'Must not push before the server state was loaded once');
+  mc21.matMang(false);
+  assert.strictEqual(mc21.db.state.exams.length, 2, 'Server exams must stay intact when the first load failed');
+  await App.pushAdminStateToCloud({ manual: false });
+  await dongMayChu();
 
   // Test 22: Chống tự động quay về trang đầu (sync digest + canSafelyAutoReRender + lưu kép phiên đăng nhập) & Nút Back trên điện thoại (openModalElement + handleBrowserBackPop)
   // 22.1 mergeCloudState không báo changed=true khi dữ liệu Server giống hệt dữ liệu hiện tại
@@ -1050,13 +1054,19 @@ const PDFStorage = require('../js/pdf_storage.js');
     setItem: (k, v) => { storeMap.local[k] = String(v); },
     removeItem: (k) => { delete storeMap.local[k]; }
   };
-  App.saveSessionUser({ role: 'student', studentId: 'HS001', fullName: 'Quốc Việt', grade: 12 });
+  moMayChu({ students: [{ studentId: 'HS001', password: 'hoc-sinh-1', fullName: 'Học Sinh Thử 1', grade: 12, className: '12A1', status: 'active' }] });
+  await App.loginStudent('HS001', 'hoc-sinh-1');
   delete storeMap.session.thpt_current_user; // Giả lập trình duyệt điện thoại giải phóng RAM tab ngầm
   App.state.currentUser = null;
   App.checkSession();
   assert.ok(App.state.currentUser && App.state.currentUser.studentId === 'HS001', 'checkSession must recover student session from localStorage when sessionStorage is cleared');
-  App.clearSessionUser();
-  assert.strictEqual(storeMap.local.thpt_current_user, undefined, 'clearSessionUser must remove localStorage session');
+  await dongMayChu();
+  assert.strictEqual(storeMap.local.thpt_current_user, undefined, 'Logout must remove localStorage session');
+  // Hồ sơ nhớ trên máy mà không có phiên do máy chủ cấp thì không được coi là đã đăng nhập
+  App.saveSessionUser({ role: 'admin', username: 'ADMIN' });
+  App.checkSession();
+  assert.strictEqual(App.state.currentUser, null, 'A cached profile without a server session must not sign anyone in');
+  assert.strictEqual(storeMap.local.thpt_current_user, undefined, 'The stale cached profile must be removed');
   global.sessionStorage = prevSessionStorage;
   global.localStorage = prevLocalStorage;
 
@@ -1139,7 +1149,8 @@ const PDFStorage = require('../js/pdf_storage.js');
   assert.strictEqual(PDFStorage.hasMemBlob('FAST-EXAM-1'), false, 'deletePdf must clear RAM memCache');
 
   // 23.1 Hợp nhất các luồng tải PDF trùng lặp (5 lượt gọi đồng thời chỉ phát sinh đúng 1 HTTP GET)
-  const prevFetch23 = global.fetch;
+  const mc23 = moMayChu();
+  await App.loginAdmin('ADMIN', MK_GV);
   let pdfGetCalls = 0;
   let storagePostCalls = 0;
   let submissionsGetCalls = 0;
@@ -1164,17 +1175,8 @@ const PDFStorage = require('../js/pdf_storage.js');
       activeUploads -= 1;
       return { ok: true, status: 200, text: async () => '' };
     }
-    if (u.includes('/rest/v1/khao_thi_submissions') && method === 'GET') {
-      submissionsGetCalls += 1;
-      return { ok: true, status: 200, json: async () => [] };
-    }
-    if (u.includes('/rest/v1/khao_thi_state') && method === 'GET') {
-      return { ok: true, status: 200, json: async () => [] };
-    }
-    if (u.includes('/rest/v1/khao_thi_state') && method === 'POST') {
-      return { ok: true, status: 201, text: async () => '' };
-    }
-    return { ok: true, status: 200, json: async () => [] };
+    if (u.endsWith('/rpc/kt_pull') && JSON.parse(opts.body).p_state_only !== true) submissionsGetCalls += 1;
+    return mc23.fetch(url, opts);
   };
 
   const parallelUrls = await Promise.all([
@@ -1200,7 +1202,6 @@ const PDFStorage = require('../js/pdf_storage.js');
   const preuploadedUrl = `${App.SUPABASE_URL}/storage/v1/object/public/${App.SUPABASE_BUCKET}/PREUPLOADED_HW_1.pdf`;
   App.registerInFlightSlotUpload('HW-PAR-1', new Promise(r => setTimeout(() => r(preuploadedUrl), 15)));
 
-  App._enableNodeCloudTest = true;
   App.state.cloudLastSyncedAt = 0;
   App.state.exams = [{
     id: 'EX-PAR-1',
@@ -1228,8 +1229,7 @@ const PDFStorage = require('../js/pdf_storage.js');
   assert.ok(App.state.exams[0].pdf_url.includes('/storage/v1/object/public/'), 'Question PDF must be uploaded to CDN');
   assert.ok(App.state.exams[0].solution_pdf_url.includes('/storage/v1/object/public/'), 'Solution PDF must be uploaded to CDN');
 
-  App._enableNodeCloudTest = false;
-  global.fetch = prevFetch23;
+  await dongMayChu();
   await PDFStorage.clearAllPdfs();
 
   // ==========================================
@@ -1238,9 +1238,8 @@ const PDFStorage = require('../js/pdf_storage.js');
   console.log('--- TEST 24: Multi-Admin Accounts, Mobile Clean Logout & Anti-Overlap Buttons ---');
 
   // 24.1 Multi-admin creation, validation & login
-  App.state.admins = [
-    { ...App.state.admin, username: 'ADMIN', password: '123' }
-  ];
+  const mc24 = moMayChu();
+  await App.loginAdmin('ADMIN', MK_GV);
   const initialAdminCount = App.getAdminAccounts().length;
   assert.strictEqual(initialAdminCount, 1, 'Initial admin count should be 1');
 
@@ -1259,13 +1258,14 @@ const PDFStorage = require('../js/pdf_storage.js');
   });
 
   // Thêm admin phụ GIAOVIEN_MAI
+  let newAdminPassInput = 'ngan';
   global.document = {
     getElementById: (id) => {
       if (id === 'newAdminFullName') return { value: 'Cô Nguyễn Thị Mai' };
       if (id === 'newAdminUsername') return { value: 'GIAOVIEN_MAI' };
-      if (id === 'newAdminPassword') return { value: 'mai123' };
+      if (id === 'newAdminPassword') return { value: newAdminPassInput };
       if (id === 'newAdminEmail') return { value: 'mai@toan.edu.vn' };
-      if (id === 'targetAdminNewPass') return { value: 'mai456' };
+      if (id === 'targetAdminNewPass') return { value: 'co-mai-doi-moi' };
       return null;
     },
     querySelectorAll: () => [],
@@ -1275,37 +1275,40 @@ const PDFStorage = require('../js/pdf_storage.js');
     body: { classList: { remove: () => {} }, appendChild: () => {} }
   };
 
-  const addResult = App.handleAddAdminSubmit();
+  assert.strictEqual(await App.handleAddAdminSubmit(), false, 'Admin password shorter than 8 characters must be refused');
+  assert.strictEqual(App.getAdminAccounts().length, 1, 'A refused password must not create the account');
+  newAdminPassInput = 'co-mai-thu-nghiem';
+  const addResult = await App.handleAddAdminSubmit();
   assert.strictEqual(addResult, true, 'Adding new secondary admin should succeed');
   assert.strictEqual(App.getAdminAccounts().length, 2, 'Admin count should now be 2');
 
   // Kiểm tra chống trùng username
-  const dupResult = App.handleAddAdminSubmit();
+  const dupResult = await App.handleAddAdminSubmit();
   assert.strictEqual(dupResult, false, 'Adding duplicate username must fail');
 
   // Đăng nhập bằng tài khoản admin mới
-  const loginNewSuccess = App.loginAdmin('GIAOVIEN_MAI', 'mai123');
+  const loginNewSuccess = await App.loginAdmin('GIAOVIEN_MAI', 'co-mai-thu-nghiem');
   assert.strictEqual(loginNewSuccess, true, 'Login with new admin account should succeed');
   assert.strictEqual(App.state.currentUser.username, 'GIAOVIEN_MAI', 'Current user should be GIAOVIEN_MAI');
   assert.strictEqual(App.state.currentUser.role, 'admin', 'Role must be admin');
 
   // Đăng nhập sai mật khẩu admin mới
-  const loginNewFail = App.loginAdmin('GIAOVIEN_MAI', 'wrong_pass');
+  const loginNewFail = await App.loginAdmin('GIAOVIEN_MAI', 'wrong_pass');
   assert.strictEqual(loginNewFail, false, 'Login with wrong password must fail');
 
   // Admin gốc ADMIN vẫn đăng nhập bình thường
-  const loginMaster = App.loginAdmin('ADMIN', '123');
+  const loginMaster = await App.loginAdmin('ADMIN', MK_GV);
   assert.strictEqual(loginMaster, true, 'Master admin should still login successfully');
   assert.strictEqual(App.state.currentUser.username, 'ADMIN', 'Current user should be ADMIN');
 
   // Đổi mật khẩu tài khoản GIAOVIEN_MAI
-  const changePassResult = App.handleChangeAdminPassSubmit('GIAOVIEN_MAI');
+  const changePassResult = await App.handleChangeAdminPassSubmit('GIAOVIEN_MAI');
   assert.strictEqual(changePassResult, true, 'Change admin password should succeed');
-  const loginWithNewPass = App.loginAdmin('GIAOVIEN_MAI', 'mai456');
+  assert.strictEqual(await App.loginAdmin('GIAOVIEN_MAI', 'co-mai-thu-nghiem'), false, 'Old admin password must stop working');
+  const loginWithNewPass = await App.loginAdmin('GIAOVIEN_MAI', 'co-mai-doi-moi');
   assert.strictEqual(loginWithNewPass, true, 'Login with updated admin password should succeed');
 
   // Không cho phép tự xóa tài khoản đang đăng nhập
-  App.state.currentUser = { username: 'GIAOVIEN_MAI', role: 'admin' };
   let selfDeleteBlocked = false;
   const originalNotify = App.notify;
   App.notify = (msg, type) => {
@@ -1320,20 +1323,58 @@ const PDFStorage = require('../js/pdf_storage.js');
   assert.strictEqual(masterDeleteBlocked || selfDeleteBlocked, true, 'Cannot delete master ADMIN account');
 
   // Xóa tài khoản phụ khi đăng nhập bằng ADMIN
-  App.state.currentUser = { username: 'ADMIN', role: 'admin' };
+  await App.loginAdmin('ADMIN', MK_GV);
+  const originalConfirm = App.confirmDialog;
   App.confirmDialog = (msg, onConfirm) => onConfirm();
   App.deleteAdminAccount('GIAOVIEN_MAI');
   assert.strictEqual(App.getAdminAccounts().length, 1, 'After delete, admin count should be 1');
   assert.strictEqual(App.getAdminAccounts()[0].username, 'ADMIN', 'Only master admin remains');
+  await App.pushAdminStateToCloud();
+  assert.strictEqual((await KT.login('admin', 'GIAOVIEN_MAI', 'co-mai-doi-moi')).error, 'wrong', 'Deleted admin must not be able to login anymore');
   App.notify = originalNotify;
+  App.confirmDialog = originalConfirm;
 
-  // 24.2 Đồng bộ Admin từ Cloud snapshot (syncAdminsFromCloud)
+  // 24.2 Đồng bộ Admin từ Cloud snapshot (syncAdminsFromCloud): nhận tài khoản mới, bỏ mật khẩu nếu dữ liệu cũ còn kèm
   App.syncAdminsFromCloud([
-    { username: 'ADMIN', fullName: 'Thầy Huỳnh Thanh Chí', role: 'admin', password: '123' },
-    { username: 'GIAOVIEN_CLOUD', fullName: 'Thầy Trần Văn Cloud', role: 'admin', password: 'cloud_pass_789' }
+    { username: 'ADMIN', fullName: 'Giáo Viên Thử', role: 'admin', password: 'du-lieu-cu-1' },
+    { username: 'GIAOVIEN_CLOUD', fullName: 'Thầy Trần Văn Cloud', role: 'admin', password: 'du-lieu-cu-2' }
   ]);
   assert.strictEqual(App.getAdminAccounts().length, 2, 'Cloud admin sync must merge newly received accounts');
-  assert.strictEqual(App.loginAdmin('GIAOVIEN_CLOUD', 'cloud_pass_789'), true, 'Cloud-synced admin should be able to login');
+  assert.ok(!JSON.stringify([App.state.admins, App.state.admin, App.state.currentUser]).includes('du-lieu-cu'), 'Admin sync must drop any legacy password');
+
+  // 24.2b Mật khẩu Giáo viên yếu: hộp bắt buộc đổi, học sinh cùng tình huống chỉ được nhắc
+  const plainDocument = global.document;
+  global.document = taoManHinh();
+  const { hop: boxes, oNhap: typed } = global.document;
+  assert.strictEqual(mc24.docThang.length, 0, 'Admin management must never touch the tables directly');
+  await App.logout();
+  boxes.clear();
+  const mc24b = moMayChu({
+    admins: [{ username: 'ADMIN', password: 'admin123', fullName: 'Giáo Viên Thử' }],
+    students: [{ studentId: 'HS001', password: '123', fullName: 'Học Sinh Thử 1', grade: 12, className: '12A1', status: 'active' }]
+  });
+  assert.strictEqual(await App.loginAdmin('ADMIN', 'admin123'), true, 'A weak password still signs in');
+  assert.ok(boxes.has('forceAdminPasswordBox'), 'Teacher with a weak password must see the mandatory change box');
+  Object.assign(typed, { forceAdminOldPass: 'sai-mat-khau', forceAdminNewPass: MK_GV, forceAdminConfirmPass: MK_GV });
+  assert.strictEqual(await App.handleAdminPasswordSave('force'), false, 'Wrong current password must be refused');
+  assert.ok(boxes.has('forceAdminPasswordBox'), 'The box must stay until the password is really changed');
+  typed.forceAdminOldPass = 'admin123';
+  typed.forceAdminConfirmPass = 'khac-mat-khau';
+  assert.strictEqual(await App.handleAdminPasswordSave('force'), false, 'Mismatched confirmation must be refused');
+  typed.forceAdminConfirmPass = MK_GV;
+  assert.strictEqual(await App.handleAdminPasswordSave('force'), true, 'Teacher can replace the weak password');
+  assert.ok(!boxes.has('forceAdminPasswordBox'), 'The box closes after the change');
+  await App.syncFromCloud({ silent: true });
+  assert.ok(!boxes.has('forceAdminPasswordBox'), 'The box must not come back after the next sync');
+  assert.strictEqual(mc24b.goi('kt_login', { p_role: 'admin', p_id: 'ADMIN', p_pass: MK_GV }).ok, true, 'The new password works on the server');
+  await App.logout();
+  boxes.clear();
+  assert.strictEqual(await App.loginStudent('HS001', '123'), true, 'Student with an old weak password can still sign in');
+  assert.ok(!boxes.has('forceAdminPasswordBox') && boxes.has('appSystemDialog'), 'Student is only reminded to change the password');
+  boxes.clear();
+  await App.logout();
+  await App.loginAdmin('ADMIN', MK_GV);
+  global.document = plainDocument;
 
   // 24.3 Logout trên mobile dọn sạch session, monitor state và in-exam class
   let classListRemoved = [];
@@ -1342,7 +1383,7 @@ const PDFStorage = require('../js/pdf_storage.js');
   global.document.querySelectorAll = (sel) => [
     { remove: () => modalsRemoved++ }
   ];
-  App.logout();
+  await App.logout();
   assert.strictEqual(App.state.currentUser, null, 'Logout must clear currentUser');
   assert.ok(classListRemoved.includes('in-exam'), 'Logout must remove in-exam class from body');
   assert.strictEqual(modalsRemoved, 1, 'Logout must clean up any active modal overlays');
@@ -1364,55 +1405,66 @@ const PDFStorage = require('../js/pdf_storage.js');
   assert.strictEqual(App.getStudentDisplayName(rawStudent), 'Minh Toán Học', 'Display name returns nickname when present');
 
   // 25.2 Học sinh tự chỉnh sửa: Khóa tên thật, chỉ được đổi biệt danh
-  App.state.students = [
-    { studentId: 'HS901', fullName: 'Nguyễn Văn Minh', nickname: '', className: '12A1', password: '123', status: 'active', grade: 12 },
-    { studentId: 'HS902', fullName: 'Trần Thị Hoa', nickname: 'Hoa Bách Khoa', className: '12A1', password: '123', status: 'active', grade: 12 }
-  ];
-  App.state.currentUser = { studentId: 'HS901', fullName: 'Nguyễn Văn Minh', nickname: '', role: 'student', className: '12A1', grade: 12 };
+  await dongMayChu();
+  const mc25 = moMayChu({
+    students: [
+      { studentId: 'HS901', fullName: 'Nguyễn Văn Minh', nickname: '', className: '12A1', password: 'hoc-sinh-901', status: 'active', grade: 12 },
+      { studentId: 'HS902', fullName: 'Trần Thị Hoa', nickname: 'Hoa Bách Khoa', className: '12A1', password: 'hoc-sinh-902', status: 'active', grade: 12 }
+    ],
+    exams: [{ id: 'EX1', title: 'Đề Khảo Sát 1', grade: 12, is_active: true, allowed_all: true, part1: [], part2: [], part3: [] }],
+    submissions: [
+      { id: 'SUB1', studentId: 'HS901', studentName: 'Nguyễn Văn Minh', examId: 'EX1', scoreResult: { totalScore: 9.5 }, submittedAt: new Date().toISOString() },
+      { id: 'SUB2', studentId: 'HS902', studentName: 'Trần Thị Hoa', examId: 'EX1', scoreResult: { totalScore: 8.5 }, submittedAt: new Date().toISOString() }
+    ],
+    settings: { allowStudentViewOwnScore: true, allowStudentViewClassBoard: true, anonymizeOtherStudents: false }
+  });
+  global.document.getElementById = () => null;
+  global.document.querySelectorAll = () => [];
+  await App.loginStudent('HS901', 'hoc-sinh-901');
 
   // Giả lập DOM form self-edit khi học sinh cố ý truyền tên thật mới
   global.document.getElementById = (id) => {
     if (id === 'selfEditName') return { value: 'Hacker Đổi Tên' };
     if (id === 'selfEditNickname') return { value: 'Toán Thủ Số 1' };
     if (id === 'selfEditPhone') return { value: '0988888888' };
-    if (id === 'selfEditPass') return { value: 'newpass123' };
+    if (id === 'selfEditOldPass') return { value: selfEditOldPass };
+    if (id === 'selfEditPass') return { value: 'mat-khau-moi-901' };
     if (id === 'selfEditStudentModal') return { remove: () => {} };
     return null;
   };
 
-  let pushedCloudUpdate = null;
-  App.pushStudentSubmissionToCloud = async (sub, stUpdate) => {
-    pushedCloudUpdate = stUpdate;
-    return true;
-  };
+  let selfEditOldPass = '';
+  assert.strictEqual(await App.handleStudentSelfEditSubmit(), false, 'New password without the current one must be refused');
+  selfEditOldPass = 'sai-mat-khau';
+  assert.strictEqual(await App.handleStudentSelfEditSubmit(), false, 'Wrong current password must be refused');
+  assert.strictEqual(mc25.db.studentUpdates.size, 0, 'Nothing may be saved when the password change was refused');
+  selfEditOldPass = 'hoc-sinh-901';
+  assert.strictEqual(await App.handleStudentSelfEditSubmit(), true, 'Self edit must succeed');
 
-  App.handleStudentSelfEditSubmit();
-
-  const hs901 = App.state.students.find(s => s.studentId === 'HS901');
-  assert.strictEqual(hs901.fullName, 'Nguyễn Văn Minh', 'Student CANNOT change real name; fullName must remain unchanged');
-  assert.strictEqual(hs901.nickname, 'Toán Thủ Số 1', 'Student can successfully set nickname');
-  assert.strictEqual(hs901.password, 'newpass123', 'Student can update password');
+  const myRecord = App.state.students.find(s => s.studentId === 'HS901');
+  assert.strictEqual(myRecord.fullName, 'Nguyễn Văn Minh', 'Student CANNOT change real name; fullName must remain unchanged');
+  assert.strictEqual(myRecord.nickname, 'Toán Thủ Số 1', 'Student can successfully set nickname');
+  assert.ok(!('password' in myRecord) && !('password' in App.state.currentUser), 'Password must never be kept in the page state');
   assert.strictEqual(App.state.currentUser.fullName, 'Nguyễn Văn Minh', 'CurrentUser fullName remains unchanged');
   assert.strictEqual(App.state.currentUser.nickname, 'Toán Thủ Số 1', 'CurrentUser nickname is updated');
-  assert.ok(pushedCloudUpdate && pushedCloudUpdate.nickname === 'Toán Thủ Số 1', 'Nickname update pushed to cloud');
+  const savedUpdate = mc25.db.studentUpdates.get('HS901').payload;
+  assert.ok(savedUpdate.nickname === 'Toán Thủ Số 1' && savedUpdate.phone === '0988888888', 'Nickname and phone update saved on the server');
+  assert.strictEqual(mc25.goi('kt_login', { p_role: 'student', p_id: 'HS901', p_pass: 'mat-khau-moi-901' }).ok, true, 'Student can update password');
 
-  // 25.3 Hiển thị biệt danh trên bảng xếp hạng (Peer Compare Table)
-  App.state.settings = { allowStudentViewOwnScore: true, allowStudentViewClassBoard: true, anonymizeOtherStudents: false };
-  App.state.submissions = [
-    { id: 'SUB1', studentId: 'HS901', studentName: 'Nguyễn Văn Minh', examId: 'EX1', scoreResult: { totalScore: 9.5 }, submittedAt: new Date().toISOString() },
-    { id: 'SUB2', studentId: 'HS902', studentName: 'Trần Thị Hoa', examId: 'EX1', scoreResult: { totalScore: 8.5 }, submittedAt: new Date().toISOString() }
-  ];
-  App.state.exams = [{ id: 'EX1', title: 'Đề Khảo Sát 1', grade: 12, part1: [], part2: [], part3: [] }];
-
+  // 25.3 Hiển thị biệt danh trên bảng xếp hạng (Peer Compare Table); bạn cùng lớp không lộ mã thật
   const peerData = App.getStudentPeerComparison(App.state.currentUser);
   assert.ok(peerData && peerData.rankedList.length === 2, 'Ranked list should contain students');
   const hs1Entry = peerData.rankedList.find(x => x.student.studentId === 'HS901');
-  const hs2Entry = peerData.rankedList.find(x => x.student.studentId === 'HS902');
+  const hs2Entry = peerData.rankedList.find(x => x.student._peer);
   assert.strictEqual(App.getStudentDisplayName(hs1Entry.student), 'Toán Thủ Số 1', 'Rank entry for HS901 uses nickname');
   assert.strictEqual(App.getStudentDisplayName(hs2Entry.student), 'Hoa Bách Khoa', 'Rank entry for HS902 uses nickname');
+  assert.ok(!JSON.stringify(App.state.students).includes('HS902'), 'Classmate real student ID must never reach the student device');
 
   // 25.4 Admin quyền: Thêm học sinh có biệt danh, sửa cả họ tên thật lẫn biệt danh
-  App.state.currentUser = { username: 'ADMIN', role: 'admin' };
+  await App.logout();
+  await App.loginAdmin('ADMIN', MK_GV);
+  const hs901 = App.state.students.find(s => s.studentId === 'HS901');
+  assert.strictEqual(hs901.nickname, 'Toán Thủ Số 1', 'Teacher receives the nickname chosen by the student');
 
   // Admin thêm học sinh mới
   global.document.getElementById = (id) => {
@@ -1421,14 +1473,15 @@ const PDFStorage = require('../js/pdf_storage.js');
     if (id === 'newStudentNickname') return { value: 'Cường KHTN' };
     if (id === 'newStudentGrade') return { value: '11' };
     if (id === 'newStudentClass') return { value: '11A2' };
-    if (id === 'newStudentPass') return { value: '123' };
+    if (id === 'newStudentPass') return { value: 'hoc-sinh-903' };
     if (id === 'newStudentPhone') return { value: '' };
     if (id === 'newStudentParent') return { value: '' };
     if (id === 'newStudentNotes') return { value: '' };
     if (id === 'addStudentModal') return { remove: () => {} };
     return null;
   };
-  App.handleAddStudentSubmit();
+  assert.strictEqual(await App.handleAddStudentSubmit(), true, 'Adding a student with a password must succeed');
+  assert.strictEqual(mc25.goi('kt_login', { p_role: 'student', p_id: 'HS903', p_pass: 'hoc-sinh-903' }).ok, true, 'New student can sign in right away');
 
   const hs903 = App.state.students.find(s => s.studentId === 'HS903');
   assert.ok(hs903, 'Admin successfully added HS903');
@@ -1450,7 +1503,9 @@ const PDFStorage = require('../js/pdf_storage.js');
     if (id === 'editStudentModal') return { remove: () => {} };
     return null;
   };
-  App.handleEditStudentSubmit('HS901');
+  assert.strictEqual(await App.handleEditStudentSubmit('HS901'), true, 'Editing a student must succeed');
+  assert.strictEqual(mc25.goi('kt_login', { p_role: 'student', p_id: 'HS901', p_pass: 'pass999' }).ok, true, 'Password set by the teacher takes effect');
+  assert.ok(!JSON.stringify(mc25.db.state).includes('pass999'), 'Password must never be stored with the student list');
 
   assert.strictEqual(hs901.fullName, 'Nguyễn Văn Minh (Chính Thức)', 'Admin can edit real name');
   assert.strictEqual(hs901.nickname, 'Minh Pro VIP', 'Admin can edit nickname');
@@ -1474,6 +1529,7 @@ const PDFStorage = require('../js/pdf_storage.js');
   assert.strictEqual(App.matchesStudentSearch(hs901, 'Minh Pro VIP'), true, 'Matches by nickname');
   assert.strictEqual(App.matchesStudentSearch(hs903, 'Cường KHTN'), true, 'Matches HS903 by nickname');
 
+  await dongMayChu();
   console.log('[OK] Test 25 Passed: Student nickname/alias, real name lock & admin full visibility verified 100%.');
 
   // ==========================================
@@ -1712,7 +1768,7 @@ const PDFStorage = require('../js/pdf_storage.js');
   const appJsLatest = fs.readFileSync(path.join(__dirname, '..', 'js', 'app.js'), 'utf8');
 
   assert.ok(/screens\s*:\s*\{\s*xs\s*:\s*['"]375px['"]/.test(indexHtmlSrc), 'index.html must define Tailwind xs: 375px breakpoint');
-  assert.ok(swSrc.includes("khao-thi-toan-shell-v36"), 'sw.js must bump shell cache to v36');
+  assert.ok(swSrc.includes("khao-thi-toan-shell-v37"), 'sw.js must bump shell cache to v37');
   assert.ok(cssSrc.includes('max-width: calc(100vw - 1rem)') && cssSrc.includes('max-width: min(100%, calc(100vw - 1.5rem))'), 'app.css must constrain popovers and modals within mobile viewport');
   assert.ok(cssSrc.includes(':where([id$="Modal"].fixed.inset-0:not(#previewPdfModal), #appSystemDialog.fixed.inset-0) > div'), 'app.css must use zero-specificity :where() fallback so desktop .max-w-* classes on modals are never overridden');
   assert.ok(cssSrc.includes('max-height: calc(100dvh'), 'app.css must constrain modal card height within viewport');
@@ -1834,10 +1890,10 @@ const PDFStorage = require('../js/pdf_storage.js');
   assert.ok(dang10_01 && dang10_01.grade === 10 && dang10_01.chapterTitle.includes('MỆNH ĐỀ VÀ TẬP HỢP'), 'CUR-10-D01 must belong to Grade 10 Chapter I');
 
   // 30.0 Kiểm tra phân quyền nghiêm ngặt theo Khối (10, 11, 12) & Cấp quyền từ Giáo viên
-  const stu10 = { studentId: 'HS052', fullName: 'Hoài Giang', role: 'student', grade: 10, className: '10A 2K11' };
-  const stu10Other = { studentId: 'HS053', fullName: 'Minh Khôi', role: 'student', grade: 10, className: '10B 2K11' };
-  const stu11 = { studentId: 'HS017', fullName: 'Bảo Nghi', role: 'student', grade: 11, className: '11B 2K10' };
-  const stu12 = { studentId: 'HS001', fullName: 'Quốc Việt', role: 'student', grade: 12, className: '12B 2K9' };
+  const stu10 = { studentId: 'HS052', fullName: 'Học Sinh Thử 52', role: 'student', grade: 10, className: '10A 2K11' };
+  const stu10Other = { studentId: 'HS053', fullName: 'Học Sinh Thử 53', role: 'student', grade: 10, className: '10B 2K11' };
+  const stu11 = { studentId: 'HS017', fullName: 'Học Sinh Thử 17', role: 'student', grade: 11, className: '11B 2K10' };
+  const stu12 = { studentId: 'HS001', fullName: 'Học Sinh Thử 1', role: 'student', grade: 12, className: '12B 2K9' };
 
   // Khách chưa đăng nhập không xem được lộ trình của bất kỳ khối nào & cài đặt requireStudentLoginForDocs bật mặc định
   App.state.currentUser = null;
@@ -2416,7 +2472,7 @@ const PDFStorage = require('../js/pdf_storage.js');
   console.log('[OK] Test 35 Passed: Cross-Site Theme Sync, Modal A11y, ?tab=btvn Notice & Copy Sync verified 100%.');
 
   // ==========================================
-  // TEST 36: Chống Stale Service Worker PWA (v36, no-cache precache, updateViaCache: none, controllerchange an toàn không cắt ngang bài thi)
+  // TEST 36: Chống Stale Service Worker PWA (v37, no-cache precache, updateViaCache: none, controllerchange an toàn không cắt ngang bài thi)
   // ==========================================
   console.log('--- TEST 36: PWA Anti-Stale Service Worker & Exam-Safe Auto-Reload ---');
 
@@ -2424,15 +2480,18 @@ const PDFStorage = require('../js/pdf_storage.js');
   const app36 = fs.readFileSync(path.join(__dirname, '..', 'js', 'app.js'), 'utf8');
   const html36 = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 
-  // 36.1 Kiểm tra sw.js: shell v36, precache no-cache, skipWaiting(), clients.claim()
-  assert.ok(sw36.includes("khao-thi-toan-shell-v36"), 'sw.js must use khao-thi-toan-shell-v36');
+  // 36.1 Kiểm tra sw.js: shell v37, precache no-cache, skipWaiting(), clients.claim()
+  assert.ok(sw36.includes("khao-thi-toan-shell-v37"), 'sw.js must use khao-thi-toan-shell-v37');
   assert.ok(/new\s+Request\([^)]*cache\s*:\s*['"]no-cache['"]/.test(sw36), 'sw.js install precache must use new Request(..., { cache: "no-cache" })');
   assert.ok(sw36.includes('self.skipWaiting()'), 'sw.js must call self.skipWaiting()');
   assert.ok(sw36.includes('self.clients.claim()'), 'sw.js must call self.clients.claim()');
 
-  // 36.2 Kiểm tra index.html cache-bust ?v=20261217b trên css/app.css và toàn bộ js/*.js
+  // 36.2 Kiểm tra index.html cache-bust: css/app.css giữ bản 20261217b, các tệp vừa đổi phải có số phiên bản mới
   assert.ok(html36.includes('css/app.css?v=20261217b'), 'index.html must load css/app.css?v=20261217b');
-  assert.ok(html36.includes('js/app.js?v=20261217b'), 'index.html must load js/app.js?v=20261217b');
+  ['seed_data', 'kt_api', 'kt_accounts', 'app'].forEach(f => {
+    assert.ok(html36.includes(`js/${f}.js?v=20261225b`), `index.html must load js/${f}.js?v=20261225b`);
+  });
+  assert.ok(html36.indexOf('js/kt_api.js') < html36.indexOf('js/app.js'), 'kt_api.js must load before app.js');
   assert.ok(!html36.includes('?v=20261217a'), 'index.html must not contain stale ?v=20261217a query strings');
 
   // 36.3 Kiểm tra js/app.js đăng ký SW với updateViaCache: 'none', controllerchange có guard hadController + activeExam, visibilitychange update check
@@ -2519,7 +2578,676 @@ const PDFStorage = require('../js/pdf_storage.js');
   App._swRegistration = null;
 
   console.log('[OK] Test 36 Passed: PWA Anti-Stale Service Worker & Exam-Safe Auto-Reload verified 100%.');
-  console.log('[OK] TẤT CẢ 36 BỘ TEST ĐÃ HOÀN TẤT VÀ ĐẠT 100%!');
+
+  // ==========================================
+  // CÁC BÀI THỬ CHẠY CẢ TRANG: nạp js/kt_api.js + js/app.js mới hoàn toàn và gọi App.init() như lúc mở trình duyệt.
+  // "Máy" giữ localStorage; đóng trang thì mọi lượt gọi đang chờ của trang đó không bao giờ có kết quả nữa.
+  // ==========================================
+  const taoKho = (gioiHan = Infinity) => {
+    const m = new Map();
+    return {
+      m,
+      gioiHan,
+      getItem: (k) => (m.has(k) ? m.get(k) : null),
+      setItem(k, v) {
+        let tong = String(k).length + String(v).length;
+        m.forEach((giaTri, khoa) => { if (khoa !== k) tong += khoa.length + giaTri.length; });
+        if (tong > this.gioiHan) throw new Error('QuotaExceededError');
+        m.set(k, String(v));
+      },
+      removeItem: (k) => { m.delete(k); }
+    };
+  };
+  const duongApp = require.resolve('../js/app.js');
+  const duongKt = require.resolve('../js/kt_api.js');
+  const nguyenBan = { app: require.cache[duongApp], kt: require.cache[duongKt], KT: globalThis.KT, window: global.window, document: global.document };
+  let trangDangMo = null;
+
+  const dongTrang = () => {
+    if (trangDangMo) trangDangMo.dong = true;
+    trangDangMo = null;
+  };
+  const moTrang = async (mc, may) => {
+    dongTrang();
+    const trang = { dong: false };
+    trangDangMo = trang;
+    global.localStorage = may.local;
+    global.sessionStorage = taoKho();
+    global.window = {
+      addEventListener() {}, removeEventListener() {}, scrollTo() {}, scrollY: 0, innerWidth: 390,
+      location: { protocol: 'https:', hostname: 'trang-thu.test', origin: 'https://trang-thu.test', pathname: '/', search: '', hash: '', reload() {} },
+      history: { pushState() {}, replaceState() {} },
+      matchMedia: () => ({ matches: false, addEventListener() {}, addListener() {} })
+    };
+    global.document = taoManHinh();
+    const khung = global.document.createElement('div');
+    khung.id = 'app';
+    global.document.hop.set('app', khung);
+    const treo = new Promise(() => {});
+    global.fetch = async (...args) => {
+      if (trang.dong) return treo;
+      try {
+        const r = await mc.fetch(...args);
+        return trang.dong ? treo : r;
+      } catch (e) {
+        if (trang.dong) return treo;
+        throw e;
+      }
+    };
+    delete require.cache[duongApp];
+    delete require.cache[duongKt];
+    delete globalThis.KT;
+    const A = require('../js/app.js');
+    trang.App = A;
+    trang.KT = globalThis.KT;
+    trang.khung = khung;
+    trang.hop = global.document.hop;
+    trang.oNhap = global.document.oNhap;
+    A.init();
+    await cho(() => !A._syncFromCloudPromise && !A._publicInfoPromise && (A.state.cloudLastSyncedAt || A.state.publicInfo || A.state.cloudSyncStatus === 'error' || !A.state.currentUser), 'mở trang');
+    return trang;
+  };
+  const cho = async (dieuKien, viec) => {
+    await new Promise(r => setTimeout(r, 5));
+    for (let i = 0; i < 400; i++) {
+      if (dieuKien()) return;
+      await new Promise(r => setTimeout(r, 10));
+    }
+    throw new Error(`Chờ quá lâu: ${viec}`);
+  };
+  // Không khoá nào trên máy được chứa trường password hay giá trị của một mật khẩu
+  const MK = { HS001: 'mk-bia-hs-001', HS002: 'mk-bia-hs-002', HS003: 'mk-bia-hs-003' };
+  const kiemKho = (may, luc) => {
+    [may.local, global.sessionStorage].forEach(kho => kho.m.forEach((v, k) => {
+      assert.ok(!/"password"/i.test(v), `Khoá ${k} còn trường password (${luc})`);
+      [...Object.values(MK), MK_GV, 'mat-khau-cu'].forEach(mk => assert.ok(!v.includes(mk), `Khoá ${k} còn giá trị mật khẩu (${luc})`));
+    }));
+  };
+  const deThi = (id, them = {}) => ({ id, title: `Đề ${id}`, grade: 12, category: 'GK1', is_active: true, allowed_all: true, allow_view_answers: true, part1: [{ id: 1, correct_answer: 'A' }], part2: [], part3: [], part4: [], ...them });
+  const moMay = (options = {}) => {
+    const mc = taoMayChuGia({
+      admins: [{ username: 'ADMIN', password: MK_GV, fullName: 'Giáo Viên Thử' }],
+      students: Object.keys(MK).map((studentId, i) => ({ studentId, password: MK[studentId], fullName: `Học Sinh Thử ${i + 1}`, grade: 12, className: '12A1', status: 'active' })),
+      exams: [deThi('EX-A')],
+      ...options
+    });
+    return { mc, may: { local: taoKho() } };
+  };
+  const diemBia = GradingSystem.grade({ part1: { 1: 'A' }, part2: {}, part3: {}, part4: {} }, deThi('EX-A'));
+  const vaoPhongThi = (A, dapAn = 'A') => {
+    A.state.activeExam = A.state.exams.find(e => e.id === 'EX-A');
+    A.state.answers = { part1: { 1: dapAn }, part2: {}, part3: {}, part4: {} };
+    A.state.examStartTime = new Date();
+  };
+  const conCho = (may) => Array.from(may.local.m.keys()).filter(k => k.startsWith('thpt_pending_sub:'));
+
+  // ==========================================
+  // TEST 37: BÀI NỘP CỦA HỌC SINH KHÔNG BAO GIỜ MẤT
+  // ==========================================
+  console.log('--- TEST 37: Student Submissions Are Never Lost ---');
+
+  // 37.1 Mất mạng lúc nộp, đóng trang, mở lại khi có mạng: bài tự lên, đúng một bản
+  {
+    const { mc, may } = moMay();
+    let t = await moTrang(mc, may);
+    assert.strictEqual(await t.App.loginStudent('hs001', MK.HS001), true, 'Student signs in');
+    kiemKho(may, 'sau khi đăng nhập');
+    vaoPhongThi(t.App);
+    mc.matMang(true);
+    t.App.submitExam(true);
+    assert.strictEqual(conCho(may).length, 1, 'The submission must be on disk before any answer from the server');
+    await cho(() => t.hop.has('appSystemDialog'), 'báo bài đang chờ gửi');
+    assert.strictEqual(mc.db.submissions.size, 0, 'Offline: nothing reached the server');
+    assert.strictEqual(t.App.state.submissions.length, 1, 'Student still sees the waiting submission');
+    t = await moTrang(mc, may);
+    assert.strictEqual(t.App.state.currentUser.studentId, 'HS001', 'Reload keeps the session');
+    assert.strictEqual(conCho(may).length, 1, 'Reload while offline keeps the waiting submission');
+    mc.matMang(false);
+    t = await moTrang(mc, may);
+    await cho(() => conCho(may).length === 0, 'gửi lại bài');
+    assert.strictEqual(mc.db.submissions.size, 1, 'The submission reaches the server exactly once');
+    const nhan = Array.from(mc.db.submissions.values())[0];
+    assert.ok(nhan.student_id === 'HS001' && nhan.payload.answers.part1['1'] === 'A' && nhan.payload.scoreResult, 'The full submission is kept');
+    kiemKho(may, 'sau khi gửi lại bài');
+  }
+
+  // 37.2 Máy chủ đã nhận nhưng mất câu trả lời: gửi lại không sinh bản thứ hai
+  {
+    const { mc, may } = moMay();
+    let t = await moTrang(mc, may);
+    await t.App.loginStudent('HS001', MK.HS001);
+    vaoPhongThi(t.App);
+    mc.matMang('traLoi');
+    t.App.submitExam(true);
+    await cho(() => t.hop.has('appSystemDialog'), 'báo bài đang chờ gửi');
+    assert.strictEqual(conCho(may).length, 1, 'Without a confirmed answer the submission must stay queued');
+    mc.matMang(false);
+    t = await moTrang(mc, may);
+    await cho(() => conCho(may).length === 0, 'gửi lại bài');
+    assert.strictEqual(mc.db.submissions.size, 1, 'Resending must not create a duplicate');
+    assert.strictEqual(t.App.state.submissions.length, 1, 'Student sees exactly one submission');
+  }
+
+  // 37.3 Đóng trang ngay lúc đang gửi
+  {
+    const { mc, may } = moMay();
+    const t = await moTrang(mc, may);
+    await t.App.loginStudent('HS001', MK.HS001);
+    vaoPhongThi(t.App);
+    mc.matMang(true);
+    t.App.submitExam(true);
+    dongTrang();
+    mc.matMang(false);
+    await moTrang(mc, may);
+    await cho(() => conCho(may).length === 0, 'gửi lại bài sau khi mở lại');
+    assert.strictEqual(mc.db.submissions.size, 1, 'Closing the page while sending must not lose the submission');
+  }
+
+  // 37.4 Hết phiên giữa giờ thi: không cắt ngang; em khác đăng nhập cùng máy không gửi nhầm; đúng em đó đăng nhập thì bài lên
+  {
+    const { mc, may } = moMay();
+    let t = await moTrang(mc, may);
+    await t.App.loginStudent('HS001', MK.HS001);
+    vaoPhongThi(t.App, 'B');
+    mc.hetPhien('HS001');
+    await t.App.syncFromCloud({ silent: true });
+    assert.ok(t.App.state.activeExam && t.App.state.currentUser, 'An expired session must never interrupt a running exam');
+    assert.strictEqual(t.App.state.answers.part1[1], 'B', 'Answers stay untouched');
+    t.App.submitExam(true);
+    await cho(() => !t.App._sendingSubs || t.App._sendingSubs.size === 0, 'lượt gửi kết thúc');
+    assert.ok(t.hop.has('scoreModal'), 'Student still sees the score');
+    assert.strictEqual(mc.db.submissions.size, 0, 'An expired session cannot write');
+    t.hop.clear();
+    t.hop.set('app', t.khung);
+    t.App.leaveIfExpired();
+    assert.strictEqual(t.App.state.currentUser, null, 'Back to the login screen once the exam is over');
+    assert.strictEqual(conCho(may).length, 1, 'The submission stays on this device');
+    assert.strictEqual(may.local.getItem('thpt_submissions'), null, 'Personal data is cleared when the account leaves');
+
+    assert.strictEqual(await t.App.loginStudent('HS002', MK.HS002), true, 'Another student signs in on the same device');
+    await t.App.syncFromCloud({ silent: true });
+    assert.strictEqual(mc.db.submissions.size, 0, 'The waiting submission must not be sent under another student');
+    assert.strictEqual(t.App.state.submissions.length, 0, 'The other student must not see it');
+    assert.ok(!may.local.getItem('thpt_students').includes('HS001'), 'Previous student record is gone from this device');
+    vaoPhongThi(t.App, 'A');
+    t.App.submitExam(true);
+    await cho(() => mc.db.submissions.size === 1, 'bài của em thứ hai');
+    await t.App.logout();
+    assert.strictEqual(conCho(may).length, 1, 'Logout keeps the waiting submission of the first student');
+    kiemKho(may, 'sau khi đổi người');
+
+    t = await moTrang(mc, may);
+    await t.App.loginStudent('HS001', MK.HS001);
+    await cho(() => conCho(may).length === 0, 'gửi bài khi đúng em đó đăng nhập lại');
+    const cuaHs1 = Array.from(mc.db.submissions.values()).filter(r => r.student_id === 'HS001');
+    assert.ok(cuaHs1.length === 1 && cuaHs1[0].payload.answers.part1['1'] === 'B', 'The submission arrives under its real owner');
+    assert.strictEqual(mc.db.submissions.size, 2, 'No submission lost, none duplicated');
+  }
+
+  // 37.5 Máy hết chỗ lưu: bài vẫn được giữ và gửi khi có mạng
+  {
+    const { mc, may } = moMay();
+    const t = await moTrang(mc, may);
+    await t.App.loginStudent('HS001', MK.HS001);
+    may.local.gioiHan = 0;
+    vaoPhongThi(t.App);
+    mc.matMang(true);
+    t.App.submitExam(true);
+    await cho(() => t.hop.has('appSystemDialog'), 'báo bài đang chờ gửi');
+    assert.strictEqual(t.App.getMyPendingEntries().length, 1, 'A full disk must not drop the submission');
+    mc.matMang(false);
+    await t.App.syncFromCloud({ silent: true });
+    assert.strictEqual(mc.db.submissions.size, 1, 'The submission is sent once the network is back');
+    assert.strictEqual(t.App.getMyPendingEntries().length, 0, 'Queue is empty after sending');
+  }
+
+  // 37.6 Nộp lại đúng lúc Thầy vừa chấm bản cũ: giữ điểm Thầy chấm và không bỏ bản nộp lại
+  {
+    const cu = { id: 'HWSUB-CU', studentId: 'HS001', studentName: 'Học Sinh Thử 1', examId: 'HW-A', homeworkId: 'HW-A', isHomework: true, note: 'bản đầu', submittedAt: '2026-12-01T01:00:00.000Z', gradedAt: '2026-12-01T02:00:00.000Z', teacherScore: 8 };
+    const { mc, may } = moMay({ submissions: [cu] });
+    const t = await moTrang(mc, may);
+    await t.App.loginStudent('HS001', MK.HS001);
+    const { gradedAt, teacherScore, ...chuaCham } = cu;
+    await t.App.pushStudentSubmissionToCloud({ ...chuaCham, note: 'bản nộp lại', submittedAt: '2026-12-01T03:00:00.000Z' });
+    assert.strictEqual(mc.db.submissions.get('HWSUB-CU').payload.teacherScore, 8, 'The graded copy must stay untouched');
+    const banMoi = Array.from(mc.db.submissions.values()).find(r => r.id !== 'HWSUB-CU');
+    assert.ok(banMoi && banMoi.payload.note === 'bản nộp lại', 'The resubmission must be stored as a new one');
+    assert.strictEqual(conCho(may).length, 0, 'Queue is empty after resending');
+  }
+
+  // 37.7 Bài máy chủ từ chối vẫn được giữ trên máy
+  {
+    const { mc, may } = moMay();
+    const t = await moTrang(mc, may);
+    await t.App.loginStudent('HS001', MK.HS001);
+    vaoPhongThi(t.App);
+    mc.db.writes = Array.from({ length: 300 }, () => ({ id: 'HS001', at: Date.now() }));
+    t.App.submitExam(true);
+    await cho(() => t.hop.has('appSystemDialog'), 'báo máy chủ chưa nhận bài');
+    assert.strictEqual(conCho(may).length, 1, 'A refused submission must stay queued');
+    mc.db.writes = [];
+    const khoa = conCho(may)[0];
+    const muc = JSON.parse(may.local.getItem(khoa));
+    assert.ok(muc.nextTryAt > Date.now(), 'Retries are spaced out');
+    may.local.setItem(khoa, JSON.stringify({ ...muc, nextTryAt: 0 }));
+    await t.App.syncFromCloud({ silent: true });
+    assert.strictEqual(mc.db.submissions.size, 1, 'It is sent when the server accepts again');
+  }
+
+  // 37.8 Bài Thầy đã xoá không hiện lại ở máy học sinh
+  {
+    const { mc, may } = moMay({ submissions: [{ id: 'SUB-XOA', studentId: 'HS001', examId: 'EX-A', submittedAt: '2026-12-01T01:00:00.000Z', scoreResult: { totalScore: 5, maxTotal: 10, percentage: 50 } }] });
+    mc.db.state.deletedIds.push('SUB-XOA');
+    const t = await moTrang(mc, may);
+    await t.App.loginStudent('HS001', MK.HS001);
+    assert.strictEqual(t.App.state.submissions.length, 0, 'A deleted submission must not come back');
+  }
+  console.log('[OK] Test 37 Passed: Offline, lost reply, closed page, expired session, shared device, full disk & regrade all keep the submission.');
+
+  // ==========================================
+  // TEST 38: THAY ĐỔI CHƯA ĐỒNG BỘ CỦA GIÁO VIÊN KHÔNG MẤT
+  // ==========================================
+  console.log('--- TEST 38: Unsynced Teacher Changes Are Never Lost ---');
+  const themDe = (A, id) => {
+    A.state.exams.unshift(A.normalizeExamRecord(deThi(id)));
+    A.saveData({ markAdminDirty: true });
+  };
+  const deTrenMayChu = (mc) => mc.db.state.exams.map(e => e.id).sort().join();
+
+  // 38.1 Mất mạng rồi đóng trang: mở lại thì tự lưu lên
+  {
+    const { mc, may } = moMay();
+    let t = await moTrang(mc, may);
+    await t.App.loginAdmin('admin', MK_GV);
+    kiemKho(may, 'giáo viên đăng nhập');
+    mc.matMang(true);
+    themDe(t.App, 'EX-MOI');
+    assert.strictEqual(await t.App.pushAdminStateToCloud(), false, 'Offline push fails');
+    assert.strictEqual(deTrenMayChu(mc), 'EX-A', 'Nothing saved while offline');
+    mc.matMang(false);
+    t = await moTrang(mc, may);
+    await cho(() => deTrenMayChu(mc) === 'EX-A,EX-MOI', 'tự lưu sau khi mở lại');
+  }
+
+  // 38.2 Hết phiên khi còn thay đổi: em học sinh dùng cùng máy không thấy gì, Thầy đăng nhập lại thì lên đủ
+  {
+    const { mc, may } = moMay();
+    const t = await moTrang(mc, may);
+    await t.App.loginAdmin('ADMIN', MK_GV);
+    mc.hetPhien('ADMIN');
+    themDe(t.App, 'EX-MOI');
+    await t.App.pushAdminStateToCloud();
+    await cho(() => !t.App.state.currentUser, 'về màn hình đăng nhập');
+    assert.ok(may.local.getItem('thpt_admin_unsynced'), 'Unsynced work is put aside on this device');
+    await t.App.loginStudent('HS001', MK.HS001);
+    assert.ok(!t.App.state.exams.some(e => e.id === 'EX-MOI'), 'A student on this device must not see the unsynced exam');
+    kiemKho(may, 'học sinh dùng máy của giáo viên');
+    await t.App.logout();
+    // Trong lúc đó máy khác vừa lưu thêm một đề
+    mc.db.state.exams.push(deThi('EX-MAY-KHAC'));
+    mc.db.state.updatedAt = Date.now() + 1000;
+    await t.App.loginAdmin('ADMIN', MK_GV);
+    await cho(() => deTrenMayChu(mc) === 'EX-A,EX-MAY-KHAC,EX-MOI', 'gộp và lưu lại sau khi đăng nhập');
+    await cho(() => !t.App.state.unsyncedAdminChanges, 'lưu xong');
+    assert.strictEqual(may.local.getItem('thpt_admin_unsynced'), null, 'The set-aside copy is gone once restored');
+  }
+
+  // 38.3 Đăng xuất khi mất mạng: hỏi trước, vẫn giữ lại phần chưa lưu; còn mạng thì lưu xong mới đăng xuất
+  {
+    const { mc, may } = moMay();
+    const t = await moTrang(mc, may);
+    await t.App.loginAdmin('ADMIN', MK_GV);
+    themDe(t.App, 'EX-CO-MANG');
+    await t.App.logout();
+    assert.strictEqual(deTrenMayChu(mc), 'EX-A,EX-CO-MANG', 'Logout saves pending work first');
+    await t.App.loginAdmin('ADMIN', MK_GV);
+    mc.matMang(true);
+    themDe(t.App, 'EX-MOI');
+    let traLoi = false;
+    t.App.confirmDialog = async () => traLoi;
+    assert.strictEqual(await t.App.logout(), false, 'Teacher can choose to stay');
+    assert.ok(t.App.state.currentUser, 'Still signed in');
+    traLoi = true;
+    await t.App.logout();
+    assert.strictEqual(t.App.state.currentUser, null, 'Signed out');
+    mc.matMang(false);
+    await t.App.loginAdmin('ADMIN', MK_GV);
+    await cho(() => deTrenMayChu(mc) === 'EX-A,EX-CO-MANG,EX-MOI', 'lưu phần đã giữ lại');
+  }
+
+  // 38.4 Điểm chấm khi mất mạng không mất
+  {
+    const { mc, may } = moMay({ submissions: [{ id: 'SUB-1', studentId: 'HS001', examId: 'EX-A', submittedAt: '2026-12-01T01:00:00.000Z', scoreResult: diemBia }] });
+    let t = await moTrang(mc, may);
+    await t.App.loginAdmin('ADMIN', MK_GV);
+    mc.matMang(true);
+    await t.App.pushStudentSubmissionToCloud({ ...t.App.state.submissions[0], teacherScore: 9, gradedAt: '2026-12-02T01:00:00.000Z', updatedAt: '2026-12-02T01:00:00.000Z' });
+    mc.matMang(false);
+    t = await moTrang(mc, may);
+    await cho(() => mc.db.submissions.get('SUB-1').payload.teacherScore === 9, 'gửi lại điểm chấm');
+  }
+  console.log('[OK] Test 38 Passed: Unsynced teacher changes survive offline, expired session, logout & shared device.');
+
+  // ==========================================
+  // TEST 39: NÂNG CẤP TỪ MÁY CÒN DỮ LIỆU CŨ (CÓ MẬT KHẨU) & KHÔNG CHẠM THẲNG BẢNG
+  // ==========================================
+  console.log('--- TEST 39: Upgrade From Legacy Device Data & No Direct Table Access ---');
+  const mayCu = (nguoiDung, them = {}) => {
+    const kho = taoKho();
+    const ghi = (k, v) => kho.setItem(k, typeof v === 'string' ? v : JSON.stringify(v));
+    const vuaNop = new Date(Date.now() - 3600000).toISOString();
+    ghi('thpt_data_seed_version', App.DATA_SEED_VERSION);
+    ghi('thpt_students', Object.keys(MK).map(studentId => ({ studentId, fullName: 'Tên Cũ', password: 'mat-khau-cu' })));
+    ghi('thpt_settings', { admins: [{ username: 'ADMIN', password: 'mat-khau-cu' }] });
+    ghi('thpt_admin_account', { username: 'ADMIN', password: 'mat-khau-cu' });
+    ghi('thpt_admin_accounts', [{ username: 'ADMIN', password: 'mat-khau-cu' }]);
+    ghi('thpt_admin_reset_token', { token: 'mat-khau-cu' });
+    ghi('thpt_current_user', { ...nguoiDung, password: 'mat-khau-cu' });
+    ghi('thpt_exams', [deThi('EX-A')]);
+    ghi('thpt_submissions', [
+      { id: 'SUB-CHO', studentId: 'HS001', examId: 'EX-A', submittedAt: vuaNop, scoreResult: diemBia, answers: { part1: { 1: 'A' } } },
+      { id: 'SUB-SOT', studentId: 'HS001', examId: 'EX-A', submittedAt: vuaNop, scoreResult: diemBia, answers: { part1: { 1: 'B' } } },
+      { id: 'SUB-NGUOI-KHAC', studentId: 'HS002', examId: 'EX-A', submittedAt: vuaNop, scoreResult: diemBia }
+    ]);
+    ghi('thpt_pending_submissions', ['SUB-CHO']);
+    Object.entries(them).forEach(([k, v]) => ghi(k, v));
+    return { local: kho };
+  };
+  {
+    const { mc } = moMay();
+    const may = mayCu({ role: 'student', studentId: 'HS001', fullName: 'Tên Cũ' });
+    const t = await moTrang(mc, may);
+    kiemKho(may, 'ngay sau khi nâng cấp');
+    assert.strictEqual(t.App.state.currentUser, null, 'Everyone signs in again once after the upgrade');
+    assert.ok(t.khung.innerHTML.includes('nâng cấp bảo mật'), 'The login screen says why');
+    assert.ok(!Array.from(may.local.m.values()).some(v => v.includes('SUB-NGUOI-KHAC')), 'Submissions of other students are removed from this device');
+    await t.App.loginStudent('HS002', MK.HS002);
+    assert.strictEqual(mc.db.submissions.size, 0, 'Legacy submissions are not sent under another student');
+    await t.App.logout();
+    await t.App.loginStudent('HS001', MK.HS001);
+    await cho(() => conCho(may).length === 0, 'gửi bài cũ còn sót');
+    assert.deepStrictEqual(Array.from(mc.db.submissions.keys()).sort(), ['SUB-CHO', 'SUB-SOT'], 'Waiting and half-sent legacy submissions both arrive');
+    kiemKho(may, 'sau khi đăng nhập lần đầu');
+    assert.strictEqual(mc.docThang.length, 0, 'No direct table access');
+  }
+  {
+    // Bài cũ mà máy chủ đã có (hoặc Thầy đã xoá) thì không gửi đè
+    const { mc } = moMay({ submissions: [{ id: 'SUB-SOT', studentId: 'HS001', examId: 'EX-A', submittedAt: '2026-12-01T01:00:00.000Z', scoreResult: diemBia, note: 'bản trên máy chủ' }] });
+    const may = mayCu({ role: 'student', studentId: 'HS001' }, { thpt_pending_submissions: [] });
+    mc.db.state.deletedIds.push('SUB-CHO');
+    const t = await moTrang(mc, may);
+    await t.App.loginStudent('HS001', MK.HS001);
+    await cho(() => conCho(may).length === 0, 'bỏ bài cũ đã có trên máy chủ');
+    assert.strictEqual(mc.db.submissions.size, 1, 'Deleted legacy submission must not be sent again');
+    assert.strictEqual(mc.db.submissions.get('SUB-SOT').payload.note, 'bản trên máy chủ', 'Server copy must not be overwritten');
+  }
+  {
+    const { mc } = moMay();
+    const may = mayCu({ role: 'admin', username: 'ADMIN' }, { thpt_unsynced_admin_changes: '1', thpt_local_updated_at: String(Date.now() + 1000), thpt_exams: [deThi('EX-A'), deThi('EX-CHUA-LUU')], thpt_pending_submissions: [] });
+    const t = await moTrang(mc, may);
+    kiemKho(may, 'máy giáo viên sau khi nâng cấp');
+    await t.App.loginAdmin('ADMIN', MK_GV);
+    await cho(() => deTrenMayChu(mc) === 'EX-A,EX-CHUA-LUU', 'lưu thay đổi cũ của giáo viên');
+    assert.strictEqual(mc.db.state.students.length, 3, 'Student list on the server stays complete');
+    kiemKho(may, 'giáo viên đăng nhập sau nâng cấp');
+    assert.strictEqual(mc.docThang.length, 0, 'No direct table access');
+  }
+  const appNguon = fs.readFileSync(duongApp, 'utf8');
+  assert.ok(!appNguon.includes('khao_thi_') && !appNguon.includes('/rest/v1/'), 'app.js must never name a table or REST path');
+  assert.ok(!/formsubmit/i.test(appNguon), 'Password reset by third-party mail must be gone');
+  console.log('[OK] Test 39 Passed: Legacy device data is cleaned without losing work; no direct table access.');
+
+  // ==========================================
+  // TEST 40: CẤP MẬT KHẨU, BẢNG SO SÁNH, ĐỔI QUÀ, TẢI TỆP QUA VÉ
+  // ==========================================
+  console.log('--- TEST 40: Issued Passwords, Peer Board, Redemptions & Upload Tickets ---');
+  {
+    const { mc, may } = moMay({
+      settings: { allowStudentViewOwnScore: true, allowStudentViewClassBoard: true, anonymizeOtherStudents: true },
+      submissions: [
+        { id: 'S1', studentId: 'HS001', examId: 'EX-A', submittedAt: '2026-12-01T01:00:00.000Z', scoreResult: diemBia },
+        { id: 'S2', studentId: 'HS002', examId: 'EX-A', submittedAt: '2026-12-01T01:00:00.000Z', scoreResult: diemBia }
+      ]
+    });
+    const t = await moTrang(mc, may);
+    const A = t.App;
+    await A.loginAdmin('ADMIN', MK_GV);
+
+    // 40.1 Cấp mật khẩu mới: hiện một lần, dùng được ngay, mật khẩu cũ hết hiệu lực, không nằm lại trên máy
+    assert.strictEqual(await A.issueNewPassword('student', 'HS003', 'Học Sinh Thử 3'), true, 'Issue a new password');
+    const hienRa = t.hop.get('issuedPasswordModal').innerHTML.match(/user-select:all">([^<]+)</)[1];
+    assert.strictEqual(mc.goi('kt_login', { p_role: 'student', p_id: 'HS003', p_pass: hienRa }).ok, true, 'The shown password works');
+    assert.strictEqual(mc.goi('kt_login', { p_role: 'student', p_id: 'HS003', p_pass: MK.HS003 }).error, 'wrong', 'The old one stops working');
+    assert.ok(!Array.from(may.local.m.values()).some(v => v.includes(hienRa)), 'The issued password is never stored on this device');
+
+    // 40.2 Cấp hàng loạt đi qua KTAccounts, học sinh vừa thêm được đẩy lên trước
+    const moCu = KTAccounts.open;
+    let hopLoat = null;
+    KTAccounts.open = (o) => { hopLoat = o; };
+    A.openBulkPasswordModal();
+    KTAccounts.open = moCu;
+    assert.ok(hopLoat && hopLoat.students.length === 3 && hopLoat.accounts['student:HS001'].has, 'Bulk tool receives students and account status');
+    A.state.students.push(A.normalizeStudentRecord({ studentId: 'HS004', fullName: 'Học Sinh Thử 4', grade: 12, className: '12A1', status: 'active' }));
+    A.saveData({ markAdminDirty: true });
+    const loat = await hopLoat.setPasswords([{ role: 'student', id: 'HS004', password: 'mk-bia-hs-004' }]);
+    assert.ok(loat.ok && loat.done === 1 && mc.db.accounts.has('student:HS004'), 'A student added a moment ago can get a password');
+
+    // 40.3 Tải tệp: có vé thì lên, tên tệp không trùng nhau
+    const u1 = await A.uploadPdfToServer('EX-A', new Blob(['%PDF-1'], { type: 'application/pdf' }));
+    const u2 = await A.uploadPdfToServer('EX-A', new Blob(['%PDF-2'], { type: 'application/pdf' }));
+    assert.ok(u1 !== u2 && mc.db.files.size === 2 && mc.db.tickets.size === 2, 'Every upload asks for its own ticket');
+    await A.logout();
+
+    // 40.4 Bảng so sánh khi ẩn danh: không lộ mã thật, không hiện mã AN-…
+    await A.loginStudent('HS001', MK.HS001);
+    assert.ok(A.state.students.some(s => s._peer) && !JSON.stringify(A.state.students).includes('HS002'), 'Classmates arrive without their real ID');
+    A.setStudentMainTab('grades');
+    A.setStudentScoreTab('classBoard');
+    assert.ok(t.khung.innerHTML.includes('data-peer-student="ANON"') && t.khung.innerHTML.includes('data-peer-student="HS001"'), 'The peer board is really on screen');
+    assert.ok(t.khung.innerHTML.includes('HS******') && !t.khung.innerHTML.includes('AN-') && !t.khung.innerHTML.includes('Học Sinh Thử 2'), 'Anonymous board shows neither names nor internal codes');
+    mc.db.state.settings.anonymizeOtherStudents = false;
+    await A.syncFromCloud({ silent: true });
+    A.setStudentScoreTab('classBoard');
+    assert.ok(t.khung.innerHTML.includes('Học Sinh Thử 2') && !t.khung.innerHTML.includes('AN-') && !t.khung.innerHTML.includes('HS002'), 'Named board shows names but no internal codes or real IDs');
+    await assert.rejects(A.uploadPdfToServer('EX-A', new Blob(['x'])), 'A student cannot upload files');
+    assert.strictEqual(mc.db.files.size, 2, 'Nothing was uploaded by the student');
+
+    // 40.5 Đổi quà: máy chủ nhận thì trừ điểm, mất mạng thì hoàn lại
+    const qua = A.getRewardCatalog().find(r => r.active !== false);
+    const diem = () => A.getStudentRewardStats('HS001').availablePoints;
+    mc.db.state.students.find(s => s.studentId === 'HS001').bonusPoints = qua.cost * 2;
+    await A.syncFromCloud({ silent: true });
+    const truoc = diem();
+    mc.matMang(true);
+    A.executeRedeemReward(qua.id);
+    await cho(() => t.hop.has('appSystemDialog'), 'báo chưa đổi được quà');
+    assert.strictEqual(diem(), truoc, 'A failed redemption must give the points back');
+    mc.matMang(false);
+    A.executeRedeemReward(qua.id);
+    await cho(() => mc.db.studentUpdates.has('HS001'), 'máy chủ nhận yêu cầu đổi quà');
+    await A.syncFromCloud({ silent: true });
+    assert.strictEqual(diem(), truoc - qua.cost, 'An accepted redemption costs its points once');
+    kiemKho(may, 'sau khi đổi quà');
+    assert.strictEqual(mc.docThang.length, 0, 'No direct table access');
+  }
+  console.log('[OK] Test 40 Passed: Issued passwords, peer board privacy, redemptions & upload tickets verified.');
+
+  // ==========================================
+  // TEST 41: DỮ LIỆU HỌC SINH GỬI KHÔNG CHẠY ĐƯỢC MÃ TRÊN MÀN HÌNH GIÁO VIÊN
+  // ==========================================
+  console.log('--- TEST 41: Student Data Cannot Inject HTML Or Script ---');
+  {
+    const XAU = '"><img src=x onerror=bia()>\' onmouseover=\'bia() x<3 ”';
+    const MA = (dau) => `${dau}');bia();('"><img src=x onerror=bia()>`;
+    const ANH_TOT = 'data:image/jpeg;base64,QUJD';
+    const ANH_XAU = ['x" onerror="bia()', "javascript:bia()", `data:image/svg+xml;base64,QUJD`, `${ANH_TOT}" onerror="bia()`, `${ANH_TOT}');bia();('`, { length: XAU }];
+
+    // Đọc thẻ như trình duyệt: thẻ lạ, thuộc tính lạ, và chạy thử mọi onclick có dữ liệu xấu
+    const giaiMa = (s) => s.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+    const soi = (html, noi) => {
+      assert.ok(html && html.length > 200, `${noi}: phải có nội dung`);
+      let soXuLy = 0;
+      for (const [, ten, thuocTinh] of html.matchAll(/<([a-z][^\s\/>]*)((?:"[^"]*"|'[^']*'|[^'">])*)>/gi)) {
+        for (const [, k, v2, v1, v0] of thuocTinh.matchAll(/([^\s=\/"'>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)) {
+          const v = giaiMa(v2 ?? v1 ?? v0 ?? '');
+          assert.ok(!/^on(error|mouseover)$/i.test(k), `${noi}: thuộc tính ${k} lọt vào thẻ ${ten}`);
+          if (/^src$/i.test(k) && /^img$/i.test(ten)) assert.ok(v !== 'x' && !/bia/.test(v), `${noi}: ảnh lạ`);
+          if (/^on/i.test(k) && /bia|u0027/.test(v)) {
+            soXuLy++;
+            let daChay = false;
+            const gia = new Proxy(function () {}, { get: (_, p) => (p === Symbol.toPrimitive ? () => '' : gia), apply: () => gia, set: () => true });
+            new Function('App', 'document', 'event', 'bia', v)(gia, gia, gia, () => { daChay = true; });
+            assert.ok(!daChay, `${noi}: ${k} chạy được mã của học sinh`);
+          }
+        }
+      }
+      assert.ok(!/<img src=x/i.test(html), `${noi}: thẻ ảnh của học sinh lọt ra`);
+      return soXuLy;
+    };
+    // Bộ soi phải bắt được lỗi thật
+    const lot = (html) => assert.throws(() => soi(html.padEnd(300), 'mẫu'), assert.AssertionError);
+    lot(`<b title="${XAU}">x</b>`);
+    lot(`<b>${XAU}</b>`);
+    lot(`<button onclick="App.f('${MA('A').replace(/"/g, '&quot;')}')">x</button>`);
+
+    const diemXau = { ...diemBia, rank: XAU, part1: { ...diemBia.part1, score: XAU, details: { 1: { userAnswer: XAU } } }, part2: { ...diemBia.part2, score: XAU }, part3: { ...diemBia.part3, score: XAU }, part4: { score: XAU, maxScore: XAU, totalQuestions: 1 } };
+    const baiXau = (id, them) => ({
+      id: MA(id), studentId: 'HS002', studentName: XAU, studentClass: XAU, examId: 'EX-TL', examTitle: XAU, submittedAt: '2026-12-02T01:00:00.000Z',
+      tabSwitches: XAU, screenshotCount: XAU, attemptNumber: XAU, violationLogs: [{ type: XAU, message: XAU }], scoreResult: diemXau,
+      answers: { part1: { 1: XAU }, part2: {}, part3: { 1: [XAU, 'x<3'] }, part4: { 1: { text: `x<3 và $a<b$ ${XAU}`, images: [ANH_TOT, ...ANH_XAU] }, 2: XAU }, part4Scores: { 1: XAU, 2: XAU } }, ...them
+    });
+    const btvn = (id, them) => baiXau(id, { isHomework: true, hwMode: 'photo', examId: 'HW-1', homeworkId: 'HW-1', photoImages: [ANH_TOT, ...ANH_XAU], studentNote: XAU, teacherComment: XAU, teacherScore: XAU, pendingManualGrade: false, ...them });
+    const { mc, may } = moMay({
+      settings: { allowStudentViewOwnScore: true, allowStudentViewClassBoard: true },
+      students: Object.keys(MK).map(studentId => ({ studentId, password: MK[studentId], fullName: `Học Sinh Thử`, grade: 12, className: '12A1', status: 'active' })),
+      exams: [deThi('EX-A'), deThi('EX-TL', { part3: [{ id: 1, correct_answer: '1' }], part4: [{ id: 1 }, { id: 2 }] })],
+      homeworks: [{ id: 'HW-1', title: 'BTVN bịa', itemKind: 'homework', hwMode: 'photo', grade: 12, allowed_all: true, allowedClasses: ['12A1'], maxScore: 10 }],
+      submissions: [
+        baiXau('S-DE'), btvn('S-ANH'), btvn('S-ANH2', { studentId: 'HS003', homeworkId: MA('HW'), examId: MA('HW') }),
+        baiXau('S-MAT', { studentId: 'HS003', examId: MA('EX-LA'), scoreResult: { ...diemBia, totalScore: 7.5 } }),
+        baiXau('S-CUA-EM', { studentId: 'HS001' }), btvn('S-ANH-EM', { studentId: 'HS001' }),
+        { id: 'S-MAT-EM', studentId: 'HS001', examId: 'EX-KHONG-GIAO', examTitle: 'Đề không giao', submittedAt: '2026-12-03T01:00:00.000Z', scoreResult: { ...diemBia, totalScore: 7.5 }, answers: { part1: { 1: 'A' } } },
+        { id: 'S-CU', studentId: 'HS001', examId: 'EX-A', examTitle: 'Bài cũ', submittedAt: '2025-01-01T01:00:00.000Z', scoreResult: diemBia, answers: { part1: { 1: 'A' } } }
+      ]
+    });
+    const lamXau = (s) => Object.assign(s, { fullName: XAU, nickname: XAU, phone: XAU, parentName: XAU, notes: XAU, className: XAU, bonusPoints: 500, redemptions: [{ id: MA('RD'), rewardId: 'RW-01', rewardTitle: XAU, cost: XAU, status: 'pending', createdAt: XAU }] });
+    mc.db.state.students.forEach(s => { if (s.studentId !== 'HS003') lamXau(s); });
+    mc.db.state.students.push(lamXau({ studentId: MA('HS'), grade: 12, status: 'active' }));
+
+    const t = await moTrang(mc, may);
+    const A = t.App;
+    await A.loginAdmin('ADMIN', MK_GV);
+    let soXuLy = 0;
+    const cuaSo = (id, moRa) => {
+      Array.from(t.hop.keys()).filter(k => k !== 'app').forEach(k => t.hop.delete(k));
+      moRa();
+      assert.ok(t.hop.has(id), `Hộp ${id} phải mở`);
+      soXuLy += soi(t.hop.get(id).innerHTML, id);
+      return t.hop.get(id).innerHTML;
+    };
+
+    // 41.1 Các mục của trang giáo viên
+    for (const tab of ['main', 'students', 'exams', 'homeworks', 'readings', 'rewards', 'settings']) {
+      A.setAdminMainTab(tab);
+      soXuLy += soi(t.khung.innerHTML, `mục ${tab}`);
+      if (tab === 'main') {
+        A.state.adminViewTab = 'log';
+        A.render();
+        soXuLy += soi(t.khung.innerHTML, 'nhật ký nộp bài');
+        assert.ok(t.khung.innerHTML.includes('x&lt;3'), 'Chữ "x<3" vẫn hiện đúng');
+      }
+    }
+
+    // 41.2 Các hộp của giáo viên
+    for (const s of A.state.students.map(x => x.studentId)) {
+      cuaSo('studentDetailModal', () => A.showStudentDetailModal(s));
+      cuaSo('editStudentModal', () => A.showEditStudentModal(s));
+    }
+    cuaSo('bulkMoveClassModal', () => A.showBulkMoveClassModal());
+    cuaSo('classGroupsModal', () => A.showClassGroupsModal());
+    cuaSo('bulkGradeModal', () => A.showBulkGradeModal());
+    cuaSo('examAccessModal', () => A.showExamAccessModal('EX-A'));
+    cuaSo('createExamModal', () => A.showCreateExamModal());
+    cuaSo('addHomeworkModal', () => A.showAddHomeworkModal());
+    cuaSo('curriculumAccessModal', () => A.showCurriculumAccessModal(12));
+    cuaSo('hwSubmissionsModal', () => A.showHomeworkSubmissionsModal('HW-1'));
+    cuaSo('fullImagePreviewModal', () => A.previewFullImage(XAU.padEnd(200)));
+    const cham = cuaSo('gradePhotoHwModal', () => A.showGradePhotoHomeworkModal(MA('S-ANH')));
+    assert.strictEqual(cham.split(`<img src="${ANH_TOT}"`).length, 2, 'Only the real photo is shown');
+    cuaSo('gradePhotoHwModal', () => A.showGradePhotoHomeworkModal(MA('S-ANH2')));
+
+    // 41.3 Chi tiết bài làm: tự luận, trả lời ngắn, ảnh; bấm lọc câu trả lời cũng phải sạch
+    await A.viewSubmissionDetail(MA('S-DE'));
+    soXuLy += soi(t.khung.innerHTML, 'chi tiết bài làm');
+    assert.ok(t.khung.innerHTML.includes('x&lt;3 và $a&lt;b$'), 'Công thức LaTeX vẫn nguyên chữ sau khi trình duyệt đọc');
+    assert.strictEqual(t.khung.innerHTML.split(`<img src="${ANH_TOT}"`).length, 2, 'Only the real photo is shown');
+    const trong = global.document.createElement('div');
+    trong.id = 'submissionAnswerBodyInner';
+    t.hop.set(trong.id, trong);
+    A.state.submissions.find(s => s.id === MA('S-DE')).scoreResult = diemXau;
+    A.setDetailAnswerFilter('wrong');
+    soXuLy += soi(trong.innerHTML, 'lọc câu trả lời');
+    t.hop.delete(trong.id);
+    assert.ok(soXuLy > 20, 'The hostile IDs really reached the buttons');
+
+    // 41.4 Mã lạ vẫn dùng được: nút trao thưởng đưa đúng mã cho hàm
+    A.setAdminMainTab('rewards');
+    const nut = giaiMa(t.khung.innerHTML.match(/onclick="(App\.fulfillRewardRedemption\([^"]*)"/)[1]);
+    const nhan = [];
+    new Function('App', nut)({ fulfillRewardRedemption: (...a) => nhan.push(...a) });
+    assert.ok(A.state.students.some(s => s.studentId === nhan[0]) && nhan[1] === MA('RD'), 'The button passes the exact IDs');
+
+    // 41.5 Bài trỏ tới đề không có trong danh sách: giữ điểm đã lưu, không chấm lại theo đề khác
+    const khongDe = async (id) => {
+      t.hop.delete('appSystemDialog');
+      await A.viewSubmissionDetail(id);
+      assert.ok(t.hop.get('appSystemDialog').innerHTML.includes(`Điểm đã lưu: 7.5/${diemBia.maxTotal}đ`),'The stored score is told to the user');
+      assert.strictEqual(A.state.submissions.find(s => s.id === id).scoreResult.totalScore, 7.5, 'The stored score is untouched');
+      assert.strictEqual(A.state.activeSubmissionDetailId, null, 'No detail screen of a wrong exam');
+    };
+    await khongDe(MA('S-MAT'));
+
+    // 41.6 Máy chủ chỉ trả các bài mới nhất: bài cũ vắng mặt không bị coi là đã xoá
+    mc.db.submissions.delete('S-CU');
+    await A.syncFromCloud({ silent: true });
+    A.saveData({ markAdminDirty: true });
+    await A.pushAdminStateToCloud({ manual: false });
+    assert.ok(A.state.submissions.some(s => s.id === 'S-CU'), 'An older submission stays on the teacher device');
+    assert.ok(!mc.db.state.deletedIds.includes('S-CU'), 'It is never reported as deleted');
+    await A.logout();
+
+    // 41.7 Màn hình học sinh: bảng so sánh, bài đã nộp, quà
+    await A.loginStudent('HS001', MK.HS001);
+    for (const tab of ['exams', 'btvn', 'homeworks', 'rewards', 'grades']) {
+      A.setStudentMainTab(tab);
+      soi(t.khung.innerHTML, `học sinh: mục ${tab}`);
+    }
+    assert.ok(t.khung.innerHTML.includes('Đề không giao'), 'A submission of an unassigned exam is still listed');
+    A.setStudentScoreTab('classBoard');
+    assert.ok(t.khung.innerHTML.includes('data-peer-student="ANON"') && t.khung.innerHTML.includes('x&lt;3'), 'The peer board is really on screen');
+    soi(t.khung.innerHTML, 'bảng so sánh');
+    cuaSo('viewPhotoHwSubModal', () => A.viewPhotoHomeworkSubmissionModal(MA('S-ANH-EM')));
+    cuaSo('selfEditStudentModal', () => A.showStudentSelfEditModal());
+    await A.viewSubmissionDetail(MA('S-CUA-EM'));
+    soi(t.khung.innerHTML, 'học sinh: chi tiết bài làm');
+    A.setStudentMainTab('grades');
+    await khongDe('S-MAT-EM');
+  }
+  console.log('[OK] Test 41 Passed: Hostile student data stays plain text; missing exams & partial lists are tolerated.');
+
+  // Trả lại môi trường của các bài thử trước
+  dongTrang();
+  require.cache[duongApp] = nguyenBan.app;
+  require.cache[duongKt] = nguyenBan.kt;
+  globalThis.KT = nguyenBan.KT;
+  global.window = nguyenBan.window;
+  global.document = nguyenBan.document;
+  global.fetch = chanMangThat;
+  delete global.localStorage;
+  delete global.sessionStorage;
+
+  // Trang đã mở còn hẹn giờ đồng bộ 25 giây nên phải tự kết thúc
+  process.stdout.write('[OK] TẤT CẢ 41 BỘ TEST ĐÃ HOÀN TẤT VÀ ĐẠT 100%!\n', () => process.exit(0));
 })().catch((err) => {
   console.error('[FAIL] Test suite failed:', err);
   process.exit(1);

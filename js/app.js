@@ -19,6 +19,12 @@ if (typeof MathRenderer === 'undefined' && typeof require === 'function') {
 if (typeof ChiBankView === 'undefined' && typeof require === 'function') {
   try { globalThis.ChiBankView = require('./chibank_view.js'); } catch (_) {}
 }
+if (typeof KT === 'undefined' && typeof require === 'function') {
+  globalThis.KT = require('./kt_api.js');
+}
+if (typeof KTAccounts === 'undefined' && typeof require === 'function') {
+  try { globalThis.KTAccounts = require('./kt_accounts.js'); } catch (_) {}
+}
 
 const App = {
   ADMIN_RECOVERY_EMAIL: 'chithanhhuynh11@gmail.com',
@@ -114,7 +120,12 @@ const App = {
 
   state: {
     currentUser: null,       // { role: 'admin' | 'student', ... }
-    admin: null,             // Hồ sơ & mật khẩu Giáo viên quản trị
+    admin: null,             // Hồ sơ Giáo viên đang đăng nhập (mật khẩu chỉ nằm ở máy chủ)
+    admins: [],              // Danh sách Quản trị viên (chỉ có khi Giáo viên đăng nhập)
+    accounts: {},            // Tình trạng mật khẩu do máy chủ báo: { "student:HS001": { has, weak, changedAt, lastLoginAt } }
+    dataOwner: '',           // Dữ liệu đang giữ là của ai: 'student:HS001' | 'admin:ADMIN' | '' (chưa đăng nhập)
+    publicInfo: null,        // Phần công khai cho người chưa đăng nhập (KT.publicInfo)
+    loginNotice: '',         // Dòng báo ở màn hình đăng nhập: 'upgrade' | 'expired' | 'other'
     students: [],
     exams: [],
     homeworks: [],
@@ -524,6 +535,10 @@ const App = {
   },
 
   init() {
+    if (!this._expiredListenerBound) {
+      this._expiredListenerBound = true;
+      KT.onExpired((role) => this.handleSessionExpired(role));
+    }
     this.initPwaSupport();
     this.loadAppearance();
     this.applyAppearance();
@@ -531,8 +546,9 @@ const App = {
     this.checkSession();
     this.initGlobalEvents();
     this.render();
-    this.checkPasswordResetUrl();
-    this.syncFromCloud({ silent: true });
+    // Có máy mở IndexedDB rất lâu: quá 3 giây thì đồng bộ luôn, không chờ
+    Promise.race([this.restoreKeptData(), new Promise(r => setTimeout(r, 3000))])
+      .then(() => this.syncFromCloud({ silent: true }));
   },
 
   initPwaSupport() {
@@ -776,6 +792,7 @@ const App = {
 
     setInterval(() => {
       if (typeof document !== 'undefined' && !document.hidden && !App.state.activeExam) {
+        App.leaveIfExpired();
         App.syncFromCloud({ silent: true });
       }
     }, 25000);
@@ -853,6 +870,12 @@ const App = {
       if (App.state.activeExam) {
         e.preventDefault();
         e.returnValue = 'Bài thi đang diễn ra! Nếu thoát trang, tiến trình của bạn sẽ bị mất.';
+        return e.returnValue;
+      }
+      // Bài chờ gửi không ghi được vào bộ nhớ máy (đầy hoặc bị chặn): nhắc đừng đóng trang vội
+      if ((App._pendingInRam && App._pendingInRam.size > 0) || (App._unsyncedOnlyInRam && App.state.unsyncedAdminChanges)) {
+        e.preventDefault();
+        e.returnValue = 'Dữ liệu đang được gửi lên máy chủ. Vui lòng chờ gửi xong rồi hãy đóng trang.';
         return e.returnValue;
       }
     });
@@ -1252,7 +1275,7 @@ const App = {
 
   renderExamWatermarkHtml(u) {
     if (!this.isScreenshotWarningEnabled() || !u) return '';
-    const stamp = `${u.studentId || 'HS'} • ${u.fullName || ''}`;
+    const stamp = this.escapeHtmlAttr(`${u.studentId || 'HS'} • ${u.fullName || ''}`);
     return `
       <div class="exam-watermark-layer" aria-hidden="true">
         ${Array.from({ length: 18 }, () => `<div class="exam-watermark-item">${stamp}</div>`).join('')}
@@ -1296,8 +1319,21 @@ const App = {
     return String(str ?? '')
       .replace(/&/g, '&amp;')
       .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;');
+  },
+
+  // Dùng khi chèn mã vào onclick="App.f('...')". Trình duyệt giải mã thực thể HTML trước khi chạy,
+  // nên ký tự ngoài khuôn mã phải đổi thành \uXXXX để không thoát được khỏi chuỗi.
+  jsId(id) {
+    return String(id ?? '').replace(/[^A-Za-z0-9_.:-]/g, ch => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'));
+  },
+
+  // Ảnh học sinh gửi chỉ được là dữ liệu ảnh nhúng, còn lại thì bỏ.
+  onlySafeImages(list) {
+    return (Array.isArray(list) ? list : []).filter(src =>
+      typeof src === 'string' && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(src));
   },
 
   DEFAULT_REWARD_CATALOG: [
@@ -1403,6 +1439,7 @@ const App = {
 
   normalizeStudentRecord(s) {
     if (!s || typeof s !== 'object') return s;
+    delete s.password;
     if (s.nickname === undefined) s.nickname = '';
     if (s.phone === undefined) s.phone = '';
     if (s.parentName === undefined) s.parentName = '';
@@ -1808,7 +1845,9 @@ const App = {
   // 1. Tải và đồng bộ dữ liệu với LocalStorage + Đám mây
   loadData() {
     const seedVersionKey = 'thpt_data_seed_version';
-    if (localStorage.getItem(seedVersionKey) !== this.DATA_SEED_VERSION) {
+    const seedIsCurrent = localStorage.getItem(seedVersionKey) === this.DATA_SEED_VERSION;
+    this.migrateLocalSecurity(seedIsCurrent);
+    if (!seedIsCurrent) {
       localStorage.removeItem('thpt_students');
       localStorage.removeItem('thpt_exams');
       localStorage.removeItem('thpt_homeworks');
@@ -1816,48 +1855,15 @@ const App = {
       localStorage.removeItem('thpt_deleted_ids');
       localStorage.removeItem('thpt_local_updated_at');
       localStorage.removeItem('thpt_unsynced_admin_changes');
-      try {
-        const rawCur = (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('thpt_current_user'))
-          || (typeof localStorage !== 'undefined' && localStorage.getItem('thpt_current_user'))
-          || 'null';
-        const cur = JSON.parse(rawCur);
-        if (cur && cur.role === 'student' && !(INITIAL_SEED_DATA.students || []).some(s => s.studentId === cur.studentId)) {
-          this.clearSessionUser();
-        }
-      } catch (e) {}
       if (typeof PDFStorage !== 'undefined' && typeof PDFStorage.clearAllPdfs === 'function') {
         PDFStorage.clearAllPdfs();
       }
       localStorage.setItem(seedVersionKey, this.DATA_SEED_VERSION);
     }
 
-    const storedAdmin = localStorage.getItem('thpt_admin_account');
-    const parsedAdmin = storedAdmin ? JSON.parse(storedAdmin) : {};
-    const baseMasterAdmin = {
-      ...INITIAL_SEED_DATA.admin,
-      ...parsedAdmin,
-      role: 'admin',
-      email: this.ADMIN_RECOVERY_EMAIL
-    };
-
-    let parsedAdmins = [];
-    try {
-      const storedAdmins = localStorage.getItem('thpt_admin_accounts');
-      parsedAdmins = storedAdmins ? JSON.parse(storedAdmins) : [];
-    } catch (_) {
-      parsedAdmins = [];
-    }
-    if (!Array.isArray(parsedAdmins) || parsedAdmins.length === 0) {
-      parsedAdmins = [baseMasterAdmin];
-    } else {
-      const masterUser = String(baseMasterAdmin.username || 'ADMIN').toUpperCase();
-      const hasMaster = parsedAdmins.some(a => String(a.username || '').toUpperCase() === masterUser);
-      if (!hasMaster) {
-        parsedAdmins.unshift(baseMasterAdmin);
-      }
-    }
-    this.state.admins = parsedAdmins;
-    this.state.admin = this.state.admins[0] || baseMasterAdmin;
+    // Dữ liệu nhớ trên máy chỉ dùng khi đúng người đang có phiên đăng nhập
+    const session = KT.session();
+    this.takeOverLocalData(session ? this.getOwnerKey({ role: session.role, username: session.id, studentId: session.id }) : '');
 
     try {
       this.state.deletedIds = JSON.parse(localStorage.getItem('thpt_deleted_ids') || '[]') || [];
@@ -1867,42 +1873,28 @@ const App = {
     this.state.localStateUpdatedAt = Number(localStorage.getItem('thpt_local_updated_at') || 0) || 0;
     this.state.unsyncedAdminChanges = localStorage.getItem('thpt_unsynced_admin_changes') === '1';
 
-    const storedStudents = localStorage.getItem('thpt_students');
-    const storedExams = localStorage.getItem('thpt_exams');
-    const storedHomeworks = localStorage.getItem('thpt_homeworks');
-    const storedSubmissions = localStorage.getItem('thpt_submissions');
+    const readList = (key, seedList) => {
+      const stored = this.readLocalJson(key, null);
+      return Array.isArray(stored) ? stored.filter(Boolean) : (Array.isArray(seedList) ? seedList : []).map(x => ({ ...x }));
+    };
+    const seed = typeof INITIAL_SEED_DATA !== 'undefined' && INITIAL_SEED_DATA ? INITIAL_SEED_DATA : {};
 
-    const stus = storedStudents ? JSON.parse(storedStudents) : (INITIAL_SEED_DATA.students || []).map(s => ({ ...s }));
+    const stus = readList('thpt_students', []);
     stus.forEach(s => this.normalizeStudentRecord(s));
     this.state.students = stus;
 
-    const examsList = storedExams ? JSON.parse(storedExams) : (INITIAL_SEED_DATA.exams || []).map(e => ({ ...e }));
+    const examsList = readList('thpt_exams', seed.exams);
     examsList.forEach(ex => this.normalizeExamRecord(ex));
     this.state.exams = examsList;
 
-    this.state.homeworks = storedHomeworks ? JSON.parse(storedHomeworks) : (INITIAL_SEED_DATA.homeworks || []).map(h => ({ ...h }));
-    if (this.state.homeworks) {
-      this.state.homeworks.forEach(hw => this.normalizeHomeworkRecord(hw));
-    }
+    this.state.homeworks = readList('thpt_homeworks', seed.homeworks);
+    this.state.homeworks.forEach(hw => this.normalizeHomeworkRecord(hw));
 
-    this.state.submissions = storedSubmissions ? JSON.parse(storedSubmissions) : (INITIAL_SEED_DATA.submissions || []).map(s => ({ ...s }));
+    this.state.submissions = readList('thpt_submissions', []);
 
-    const defaultSettings = {
-      allowStudentViewOwnScore: true,
-      allowStudentViewClassBoard: false,
-      studentCompareScope: 'both',
-      anonymizeOtherStudents: true,
-      allowStudentViewAnswers: true,
-      requireStudentLoginForDocs: true,
-      warnOnExitExam: true,
-      warnOnScreenshot: true,
-      rewardCatalog: null,
-      classGroups: null,
-      deletedClassGroups: [],
-      peerCompareDefaultLockedV1: true
-    };
-    const storedSettings = localStorage.getItem('thpt_settings');
-    this.state.settings = storedSettings ? { ...defaultSettings, ...JSON.parse(storedSettings) } : defaultSettings;
+    this.state.settings = { ...this.getDefaultSettings(), ...(this.readLocalJson('thpt_settings', null) || {}) };
+    this.state.admins = Array.isArray(this.state.settings.admins) ? this.state.settings.admins.filter(a => a && a.username) : [];
+    this.state.admin = session && session.role === 'admin' ? this.findAdminAccount(session.id) : null;
     if (!this.state.settings.peerCompareDefaultLockedV1) {
       this.state.settings.allowStudentViewClassBoard = false;
       this.state.settings.studentCompareScope = 'both';
@@ -1921,12 +1913,291 @@ const App = {
       this.state.settings.warnOnScreenshot = true;
     }
 
+    if (session && session.role === 'admin') this.restoreAdminStash();
     this.saveData({ markAdminDirty: false, skipAutoPush: true });
+  },
+
+  getDefaultSettings() {
+    return {
+      allowStudentViewOwnScore: true,
+      allowStudentViewClassBoard: false,
+      studentCompareScope: 'both',
+      anonymizeOtherStudents: true,
+      allowStudentViewAnswers: true,
+      requireStudentLoginForDocs: true,
+      warnOnExitExam: true,
+      warnOnScreenshot: true,
+      rewardCatalog: null,
+      classGroups: null,
+      deletedClassGroups: [],
+      peerCompareDefaultLockedV1: true
+    };
+  },
+
+  // --- DỮ LIỆU NHỚ TRÊN MÁY: chỉ của người đang đăng nhập, không bao giờ có mật khẩu ---
+  LOCAL_DATA_KEYS: ['thpt_students', 'thpt_exams', 'thpt_homeworks', 'thpt_submissions', 'thpt_settings', 'thpt_deleted_ids', 'thpt_local_updated_at', 'thpt_unsynced_admin_changes', 'thpt_data_owner'],
+
+  toSafeJson(value) {
+    return JSON.stringify(value, (k, v) => (k === 'password' ? undefined : v));
+  },
+
+  readLocalJson(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch (_) {
+      return fallback;
+    }
+  },
+
+  writeLocal(key, text) {
+    if (typeof localStorage === 'undefined') return false;
+    try {
+      localStorage.setItem(key, text);
+      return true;
+    } catch (_) {
+      return false; // bộ nhớ đầy hoặc bị trình duyệt chặn
+    }
+  },
+
+  removeLocal(...keys) {
+    if (typeof localStorage === 'undefined') return;
+    keys.forEach(k => { try { localStorage.removeItem(k); } catch (_) {} });
+  },
+
+  // Khóa nhận diện chủ dữ liệu: 'student:HS001' | 'admin:ADMIN' | '' (khi xem như học sinh thì vẫn là Giáo viên)
+  getOwnerKey(user = this.state.currentUser) {
+    const u = user && user._isTeacherPreview ? this.state._savedAdminUser : user;
+    if (!u || !u.role) return '';
+    const id = u.role === 'admin' ? u.username : u.studentId;
+    return `${u.role}:${String(id || '').trim().toUpperCase()}`;
+  },
+
+  isAdminOwner(owner = this.getOwnerKey()) {
+    return String(owner || '').startsWith('admin:');
+  },
+
+  getSavedDataOwner() {
+    if (typeof localStorage === 'undefined') return '';
+    try { return localStorage.getItem('thpt_data_owner') || ''; } catch (_) { return ''; }
+  },
+
+  findAdminAccount(username) {
+    const key = String(username || '').trim().toUpperCase();
+    return (this.state.admins || []).find(a => a && String(a.username || '').trim().toUpperCase() === key) || null;
+  },
+
+  // Nhận chỗ nhớ trên máy cho người dùng mới; dữ liệu của người trước bị xoá, trừ thay đổi Giáo viên chưa đồng bộ
+  takeOverLocalData(owner) {
+    const savedOwner = this.getSavedDataOwner();
+    if (savedOwner !== owner || !owner) {
+      if (this.isAdminOwner(savedOwner)) {
+        const old = this.readStateFromStorage();
+        const unsynced = this.readLocalJson('thpt_unsynced_admin_changes', 0) === 1
+          || [...(old.exams || []), ...(old.homeworks || [])].some(x => this.hasLocalOnlyPdf(x));
+        this.removeLocal(...this.LOCAL_DATA_KEYS);
+        if (unsynced) this.keepAdminStash(old);
+      }
+      this.removeLocal(...this.LOCAL_DATA_KEYS);
+      if (owner) this.writeLocal('thpt_data_owner', owner);
+    }
+    this.state.dataOwner = owner;
+  },
+
+  readStateFromStorage() {
+    return {
+      updatedAt: Number(this.readLocalJson('thpt_local_updated_at', 0)) || 0,
+      deletedIds: this.readLocalJson('thpt_deleted_ids', []),
+      exams: this.readLocalJson('thpt_exams', []),
+      homeworks: this.readLocalJson('thpt_homeworks', []),
+      students: this.readLocalJson('thpt_students', []),
+      settings: this.readLocalJson('thpt_settings', {})
+    };
+  },
+
+  resetDataState() {
+    this.state.students = [];
+    this.state.exams = [];
+    this.state.homeworks = [];
+    this.state.submissions = [];
+    this.state.deletedIds = [];
+    this.state.settings = this.getDefaultSettings();
+    this.state.admin = null;
+    this.state.admins = [];
+    this.state.accounts = {};
+    this.state.localStateUpdatedAt = 0;
+    this.state.unsyncedAdminChanges = false;
+    this.state.cloudLastSyncedAt = 0;
+    this.state.cloudSyncStatus = 'idle';
+    this.state.cloudSyncMessage = '';
+  },
+
+  // Rời tài khoản: xoá dữ liệu cá nhân trong RAM và trên máy. Bài chờ gửi nằm ở chỗ riêng nên không bị đụng tới.
+  clearPersonalData() {
+    const savedOwner = this.getSavedDataOwner();
+    // Cửa sổ khác đã đăng nhập tài khoản khác thì phần nhớ trên máy là của người đó: không đụng vào
+    if (!savedOwner || savedOwner === this.state.dataOwner) this.removeLocal(...this.LOCAL_DATA_KEYS);
+    this.resetDataState();
+    this.state.dataOwner = '';
+  },
+
+  // --- THAY ĐỔI CHƯA ĐỒNG BỘ CỦA GIÁO VIÊN: cất riêng khi phiên kết thúc, lấy lại khi Giáo viên đăng nhập ---
+  stashAdminChanges() {
+    if (!this.isAdminOwner(this.state.dataOwner) || !this.needsAutoServerUpload()) return;
+    this.keepAdminStash({
+      updatedAt: this.state.localStateUpdatedAt,
+      deletedIds: this.state.deletedIds,
+      exams: this.state.exams,
+      homeworks: this.state.homeworks,
+      students: this.state.students,
+      settings: this.state.settings
+    });
+  },
+
+  keepAdminStash(stash) {
+    const raw = this.toSafeJson(stash);
+    if (this.writeLocal('thpt_admin_unsynced', raw)) return;
+    this.removeLocal('thpt_submissions');
+    if (this.writeLocal('thpt_admin_unsynced', raw)) return;
+    this._adminStashInRam = raw;
+    this.keepPut('admin_unsynced', raw);
+  },
+
+  restoreAdminStash() {
+    let raw = this._adminStashInRam || null;
+    if (!raw && typeof localStorage !== 'undefined') {
+      try { raw = localStorage.getItem('thpt_admin_unsynced'); } catch (_) {}
+    }
+    if (!raw) return false;
+    let stash = null;
+    try { stash = JSON.parse(raw); } catch (_) {}
+    this.removeLocal('thpt_admin_unsynced');
+    this._adminStashInRam = null;
+    this.keepDelete('admin_unsynced');
+    if (!stash || !Array.isArray(stash.exams)) return false;
+
+    this.state.exams = stash.exams.map(e => this.normalizeExamRecord(e));
+    this.state.homeworks = (Array.isArray(stash.homeworks) ? stash.homeworks : []).map(h => this.normalizeHomeworkRecord(h));
+    this.state.students = (Array.isArray(stash.students) ? stash.students : []).map(s => this.normalizeStudentRecord(s));
+    this.state.settings = { ...this.getDefaultSettings(), ...(stash.settings || {}) };
+    this.state.admins = Array.isArray(this.state.settings.admins) ? this.state.settings.admins : [];
+    this.state.deletedIds = Array.isArray(stash.deletedIds) ? stash.deletedIds : [];
+    this.state.localStateUpdatedAt = Number(stash.updatedAt) || 0;
+    this.state.unsyncedAdminChanges = true;
+    if (!this.persistLocalState()) {
+      this._adminStashInRam = raw;
+      if (!this.writeLocal('thpt_admin_unsynced', raw)) this.keepPut('admin_unsynced', raw);
+    }
+    return true;
+  },
+
+  // Dọn máy một lần khi chuyển sang đăng nhập qua máy chủ: bỏ mật khẩu, hồ sơ và bài nộp của người khác còn lưu trên máy.
+  // Giữ lại bài làm chưa gửi được và thay đổi chưa đồng bộ của Giáo viên.
+  migrateLocalSecurity(seedIsCurrent = true) {
+    if (typeof localStorage === 'undefined' || localStorage.getItem('thpt_secure_v1') === '1') return;
+
+    let cur = null;
+    try { cur = JSON.parse((typeof sessionStorage !== 'undefined' && sessionStorage.getItem('thpt_current_user')) || 'null'); } catch (_) {}
+    cur = cur || this.readLocalJson('thpt_current_user', null);
+
+    const oldSubs = this.readLocalJson('thpt_submissions', []);
+    const subs = (Array.isArray(oldSubs) ? oldSubs : []).filter(s => s && s.id);
+    const pendingIds = new Set(this.getPendingSubmissionIds());
+    const isAdminDevice = Boolean(cur && cur.role === 'admin');
+    const keepEntries = [];
+    subs.forEach(sub => {
+      if (pendingIds.has(sub.id)) {
+        const graded = Boolean(sub.gradedAt || (sub.teacherScore !== undefined && sub.teacherScore !== null && sub.teacherScore !== ''));
+        keepEntries.push({
+          owner: isAdminDevice || graded ? 'admin:' : this.getOwnerKey({ role: 'student', studentId: sub.studentId }),
+          submission: sub
+        });
+      } else if (cur && cur.role === 'student' && cur.studentId && sub.studentId === cur.studentId
+        && Date.now() - (Date.parse(sub.submittedAt || '') || 0) < 7 * 24 * 3600 * 1000) {
+        // Bản cũ chỉ ghi nhận "chờ gửi" sau khi gửi hỏng, đóng trang giữa chừng là sót: gửi lại nếu máy chủ chưa có
+        keepEntries.push({ owner: this.getOwnerKey(cur), submission: sub, onlyIfMissing: true });
+      }
+    });
+
+    const old = this.readStateFromStorage();
+    const hasUnsynced = localStorage.getItem('thpt_unsynced_admin_changes') === '1'
+      || (isAdminDevice && [...(old.exams || []), ...(old.homeworks || [])].some(x => this.hasLocalOnlyPdf(x)));
+
+    this.removeLocal(...this.LOCAL_DATA_KEYS, 'thpt_admin_account', 'thpt_admin_accounts', 'thpt_admin_reset_token', 'thpt_pending_submissions');
+    this.clearSessionUser();
+    keepEntries.forEach(e => this.addPendingSubmission(e.submission, e));
+    if (hasUnsynced && seedIsCurrent && Array.isArray(old.exams)) this.keepAdminStash(old);
+    if (cur && !KT.session()) this.state.loginNotice = 'upgrade';
+    this.writeLocal('thpt_secure_v1', '1');
+  },
+
+  // --- KHO DỰ PHÒNG TRÊN MÁY (IndexedDB): dùng khi localStorage đầy, vì bài BTVN có ảnh nặng tới vài MB ---
+  openKeepDb() {
+    if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+    if (!this._keepDbPromise) {
+      this._keepDbPromise = new Promise((resolve) => {
+        try {
+          const req = indexedDB.open('THPT_Math_Keep_DB', 1);
+          req.onupgradeneeded = () => { req.result.createObjectStore('keep'); };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => resolve(null);
+        } catch (_) {
+          resolve(null);
+        }
+      });
+    }
+    return this._keepDbPromise;
+  },
+
+  async runKeepDb(mode, action) {
+    const db = await this.openKeepDb();
+    if (!db) return null;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction('keep', mode);
+        const req = action(tx.objectStore('keep'));
+        tx.oncomplete = () => resolve(req && req.result !== undefined ? req.result : true);
+        tx.onerror = () => resolve(null);
+        tx.onabort = () => resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+  },
+
+  keepPut(key, raw) {
+    return this.runKeepDb('readwrite', store => store.put({ key, raw }, key));
+  },
+
+  keepDelete(key) {
+    return this.runKeepDb('readwrite', store => store.delete(key));
+  },
+
+  // Lấy lại những gì lần trước phải cất ở kho dự phòng
+  async restoreKeptData() {
+    const rows = await this.runKeepDb('readonly', store => store.getAll());
+    (Array.isArray(rows) ? rows : []).forEach(({ key, raw }) => {
+      if (key === 'admin_unsynced') {
+        if (!this._adminStashInRam) this._adminStashInRam = raw;
+        return;
+      }
+      try {
+        const entry = JSON.parse(raw);
+        if (entry && entry.submission && entry.submission.id && !this.getPendingEntry(entry.submission.id)) {
+          if (!this._pendingInRam) this._pendingInRam = new Map();
+          this._pendingInRam.set(entry.submission.id, entry);
+        }
+      } catch (_) {}
+    });
+    if (this._adminStashInRam && this.isAdminOwner() && !this.state.unsyncedAdminChanges) {
+      if (this.restoreAdminStash()) this.renderPreservingScroll();
+    }
   },
 
   markDeletedId(id) {
     const clean = String(id || '').trim();
     if (!clean) return;
+    if (this._undeletedIds) this._undeletedIds.delete(clean);
     if (!Array.isArray(this.state.deletedIds)) this.state.deletedIds = [];
     if (!this.state.deletedIds.includes(clean)) {
       this.state.deletedIds.push(clean);
@@ -1936,44 +2207,56 @@ const App = {
     }
   },
 
+  // Dùng lại mã từng bị xoá: bỏ khỏi danh sách đã xoá, kẻo lần đồng bộ sau hồ sơ mới lại biến mất
+  unmarkDeletedId(id) {
+    const clean = String(id || '').trim();
+    this.state.deletedIds = (this.state.deletedIds || []).filter(x => x !== clean);
+    if (!this._undeletedIds) this._undeletedIds = new Set();
+    this._undeletedIds.add(clean);
+  },
+
   saveData(opts = {}) {
     if (opts && opts.markAdminDirty) {
-      this.state.localStateUpdatedAt = Date.now();
+      this.state.localStateUpdatedAt = Math.max(Date.now(), Number(this.state.localStateUpdatedAt || 0) + 1);
       this.state.unsyncedAdminChanges = true;
+      this._adminDirtySeq = (this._adminDirtySeq || 0) + 1;
     }
-    if (typeof localStorage !== 'undefined') {
-      try {
-        if (this.state.admin) {
-          localStorage.setItem('thpt_admin_account', JSON.stringify({
-            ...this.state.admin,
-            role: 'admin',
-            email: this.ADMIN_RECOVERY_EMAIL
-          }));
-        }
-        if (Array.isArray(this.state.admins) && this.state.admins.length > 0) {
-          localStorage.setItem('thpt_admin_accounts', JSON.stringify(this.state.admins));
-          if (!this.state.settings) this.state.settings = {};
-          this.state.settings.admins = this.state.admins;
-        }
-        localStorage.setItem('thpt_students', JSON.stringify(this.state.students));
-        const safeExams = (this.state.exams || []).map(e => ({
-          ...e,
-          pdf_url: (e.pdf_url && e.pdf_url.startsWith('data:')) ? '' : e.pdf_url
-        }));
-        localStorage.setItem('thpt_exams', JSON.stringify(safeExams));
-        localStorage.setItem('thpt_homeworks', JSON.stringify(this.state.homeworks));
-        localStorage.setItem('thpt_submissions', JSON.stringify(this.state.submissions));
-        localStorage.setItem('thpt_settings', JSON.stringify(this.state.settings));
-        localStorage.setItem('thpt_deleted_ids', JSON.stringify(this.state.deletedIds || []));
-        localStorage.setItem('thpt_local_updated_at', String(this.state.localStateUpdatedAt || 0));
-        localStorage.setItem('thpt_unsynced_admin_changes', this.state.unsyncedAdminChanges ? '1' : '0');
-      } catch (e) {
-        console.warn('LocalStorage limit, continuing in memory.', e);
-      }
+    if (Array.isArray(this.state.admins) && this.state.admins.length > 0) {
+      if (!this.state.settings) this.state.settings = {};
+      this.state.settings.admins = this.state.admins;
     }
+    this.persistLocalState();
     if (opts && opts.markAdminDirty && !opts.skipAutoPush) {
       this.scheduleAutoCloudPush();
     }
+  },
+
+  // Ghi dữ liệu xuống máy (đã bỏ mật khẩu). Trả false khi phần chính không ghi được.
+  persistLocalState() {
+    if (typeof localStorage === 'undefined') return false;
+    // Cửa sổ khác trên cùng máy đã đăng nhập tài khoản khác: không ghi đè dữ liệu của người đó
+    if (this.getSavedDataOwner() !== (this.state.dataOwner || '')) return false;
+    const safeExams = (this.state.exams || []).map(e => ({
+      ...e,
+      pdf_url: (e.pdf_url && e.pdf_url.startsWith('data:')) ? '' : e.pdf_url
+    }));
+    const saveMain = () => this.writeLocal('thpt_students', this.toSafeJson(this.state.students))
+      && this.writeLocal('thpt_exams', this.toSafeJson(safeExams))
+      && this.writeLocal('thpt_homeworks', this.toSafeJson(this.state.homeworks))
+      && this.writeLocal('thpt_settings', this.toSafeJson(this.state.settings))
+      && this.writeLocal('thpt_deleted_ids', this.toSafeJson(this.state.deletedIds || []))
+      && this.writeLocal('thpt_local_updated_at', String(this.state.localStateUpdatedAt || 0))
+      && this.writeLocal('thpt_unsynced_admin_changes', this.state.unsyncedAdminChanges ? '1' : '0');
+    // Bài nộp có ảnh rất nặng nên ghi sau cùng: không vừa thì bỏ, lần đồng bộ sau tải lại từ máy chủ
+    let saved = saveMain();
+    if (!saved) {
+      this.removeLocal('thpt_submissions');
+      saved = saveMain();
+      if (!saved) console.warn('LocalStorage limit, continuing in memory.');
+    }
+    if (!this.writeLocal('thpt_submissions', this.toSafeJson(this.state.submissions))) this.removeLocal('thpt_submissions');
+    this._unsyncedOnlyInRam = !saved && this.state.unsyncedAdminChanges;
+    return saved;
   },
 
   // --- LƯU TRỮ & ĐỒNG BỘ SERVER TỰ ĐỘNG 100% (SUPABASE POSTGRES + STORAGE CDN, 0 THAO TÁC) ---
@@ -2033,12 +2316,28 @@ const App = {
     }
   },
 
+  // Tên tệp trên kho: có thêm vài ký tự ngẫu nhiên để người ngoài không đoán được địa chỉ
+  makeServerFileName(storageKey, ext) {
+    const safeKey = String(storageKey || 'file').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+    const rand = KT.randomPassword(10) || Math.random().toString(36).slice(2, 12);
+    return `${safeKey}_${Date.now()}_${rand}.${ext}`;
+  },
+
+  // Máy chủ chỉ cho Giáo viên ghi/xoá đúng tệp đã xin phép trước
+  async requestUploadTicket(objName) {
+    const r = await KT.uploadTicket([objName]);
+    if (r.ok) return;
+    const err = new Error(KT.errorText(r));
+    err.result = r;
+    throw err;
+  },
+
   async uploadPdfToServer(storageKey, blob, onProgress = null) {
     if (!this.isServerSyncEnabled() || !blob) {
       throw new Error('Server sync unavailable');
     }
-    const safeKey = String(storageKey || 'exam').replace(/[^a-zA-Z0-9_-]/g, '_');
-    const objName = `${safeKey}_${Date.now()}.pdf`;
+    const objName = this.makeServerFileName(storageKey || 'exam', 'pdf');
+    await this.requestUploadTicket(objName);
     const endpoint = `${this.SUPABASE_URL}/storage/v1/object/${this.SUPABASE_BUCKET}/${objName}`;
     const headers = this.getSupabaseHeaders({
       'Content-Type': 'application/pdf',
@@ -2107,6 +2406,7 @@ const App = {
     const objName = clean.slice(prefix.length).split('?')[0];
     if (!objName) return;
     try {
+      await this.requestUploadTicket(objName);
       await fetch(`${this.SUPABASE_URL}/storage/v1/object/${this.SUPABASE_BUCKET}/${objName}`, {
         method: 'DELETE',
         headers: this.getSupabaseHeaders()
@@ -2343,38 +2643,24 @@ const App = {
   syncAdminsFromCloud(cloudAdmins) {
     if (!Array.isArray(cloudAdmins) || cloudAdmins.length === 0) return;
     const adminMap = new Map();
-    (this.state.admins || []).forEach(a => {
-      if (a && a.username) adminMap.set(String(a.username).toUpperCase(), a);
-    });
     cloudAdmins.forEach(ca => {
       if (!ca || !ca.username) return;
-      const uKey = String(ca.username).toUpperCase();
-      const existing = adminMap.get(uKey);
-      if (!existing) {
-        adminMap.set(uKey, { ...ca, role: 'admin' });
-      } else {
-        const caPassTime = Date.parse(ca.passwordChangedAt || '') || 0;
-        const exPassTime = Date.parse(existing.passwordChangedAt || '') || 0;
-        if (caPassTime > exPassTime) {
-          adminMap.set(uKey, { ...existing, ...ca, role: 'admin' });
-        }
-      }
+      const { password, ...clean } = ca;
+      adminMap.set(String(ca.username).trim().toUpperCase(), { ...clean, role: 'admin' });
     });
+    if (adminMap.size === 0) return;
     this.state.admins = Array.from(adminMap.values());
-    if (this.state.admins.length > 0) {
-      this.state.admin = this.state.admins[0];
-    }
-    if (typeof localStorage !== 'undefined') {
-      try {
-        localStorage.setItem('thpt_admin_accounts', JSON.stringify(this.state.admins));
-      } catch (_) {}
-    }
-    if (this.state.currentUser && this.state.currentUser.role === 'admin') {
-      const freshMe = this.state.admins.find(a => String(a.username || '').toUpperCase() === String(this.state.currentUser.username || '').toUpperCase());
-      if (freshMe) {
-        this.state.currentUser = { ...freshMe, role: 'admin' };
-        this.saveSessionUser(this.state.currentUser);
-      }
+    const previewing = Boolean(this.state.currentUser && this.state.currentUser._isTeacherPreview);
+    const adminUser = previewing ? this.state._savedAdminUser : this.state.currentUser;
+    if (!adminUser || adminUser.role !== 'admin') return;
+    const freshMe = this.findAdminAccount(adminUser.username);
+    if (!freshMe) return;
+    this.state.admin = freshMe;
+    if (previewing) {
+      this.state._savedAdminUser = { ...freshMe };
+    } else {
+      this.state.currentUser = { ...freshMe };
+      this.saveSessionUser(this.state.currentUser);
     }
   },
 
@@ -2394,12 +2680,16 @@ const App = {
 
     const mergedDeleted = [...new Set([
       ...(Array.isArray(this.state.deletedIds) ? this.state.deletedIds : []),
-      ...(Array.isArray(cloud.deletedIds) ? cloud.deletedIds : [])
+      ...(Array.isArray(cloud.deletedIds) ? cloud.deletedIds : []).filter(x => !(this._undeletedIds && this._undeletedIds.has(String(x || '').trim())))
     ].map(x => String(x || '').trim()).filter(Boolean))].slice(-500);
     const delSet = new Set(mergedDeleted);
     this.state.deletedIds = mergedDeleted;
 
     const preferLocalAdmin = Boolean(this.state.unsyncedAdminChanges && localUpdated > cloudUpdated);
+    // Máy khác vừa lưu sau: lấy bản của máy chủ, nhưng mục mới thêm ở máy này mà chưa kịp đồng bộ thì vẫn giữ để gửi lên
+    const keepLocalNew = Boolean(this.state.unsyncedAdminChanges);
+    const cloudDeleted = new Set((Array.isArray(cloud.deletedIds) ? cloud.deletedIds : []).map(x => String(x || '').trim()));
+    let hasLocalNew = keepLocalNew && mergedDeleted.some(id => !cloudDeleted.has(id));
 
     // 1. Gộp Đề thi (giữ nguyên các đề cục bộ idb:... chờ tự động tải lên Server)
     if (Array.isArray(cloud.exams)) {
@@ -2415,7 +2705,8 @@ const App = {
         this.state.exams = [...localExams, ...cloudExams.filter(e => !seen.has(e.id))];
       } else {
         const cloudIds = new Set(cloudExams.map(e => e.id));
-        const unsyncedLocalOnly = localExams.filter(e => !cloudIds.has(e.id) && this.hasLocalOnlyPdf(e));
+        const unsyncedLocalOnly = localExams.filter(e => !cloudIds.has(e.id) && (keepLocalNew || this.hasLocalOnlyPdf(e)));
+        if (unsyncedLocalOnly.length > 0) hasLocalNew = true;
         this.state.exams = [...unsyncedLocalOnly, ...cloudExams];
       }
     } else if (delSet.size > 0) {
@@ -2436,7 +2727,8 @@ const App = {
         this.state.homeworks = [...localHws, ...cloudHws.filter(h => !seen.has(h.id))];
       } else {
         const cloudIds = new Set(cloudHws.map(h => h.id));
-        const unsyncedLocalOnly = localHws.filter(h => !cloudIds.has(h.id) && this.hasLocalOnlyPdf(h));
+        const unsyncedLocalOnly = localHws.filter(h => !cloudIds.has(h.id) && (keepLocalNew || this.hasLocalOnlyPdf(h)));
+        if (unsyncedLocalOnly.length > 0) hasLocalNew = true;
         this.state.homeworks = [...unsyncedLocalOnly, ...cloudHws];
       }
     } else if (delSet.size > 0) {
@@ -2463,22 +2755,15 @@ const App = {
         }
       });
 
-      if (preferLocalAdmin) {
+      if (keepLocalNew) {
         localMap.forEach((ls, sid) => {
           if (!visited.has(sid) && !delSet.has(sid)) {
             nextStudents.push(this.normalizeStudentRecord({ ...ls }));
+            hasLocalNew = true;
           }
         });
       }
       this.state.students = nextStudents;
-
-      if (this.state.currentUser && this.state.currentUser.role === 'student') {
-        const freshMe = this.state.students.find(s => s.studentId === this.state.currentUser.studentId);
-        if (freshMe) {
-          this.state.currentUser = { ...freshMe, role: 'student' };
-          this.saveSessionUser(this.state.currentUser);
-        }
-      }
     }
 
     // 4. Gộp Cài đặt quyền xem điểm & giám sát
@@ -2513,7 +2798,7 @@ const App = {
 
     if (!preferLocalAdmin && cloudUpdated >= localUpdated) {
       this.state.localStateUpdatedAt = Math.max(localUpdated, cloudUpdated);
-      if (!(this.state.exams || []).some(e => this.hasLocalOnlyPdf(e)) && !(this.state.homeworks || []).some(h => this.hasLocalOnlyPdf(h))) {
+      if (!hasLocalNew && !(this.state.exams || []).some(e => this.hasLocalOnlyPdf(e)) && !(this.state.homeworks || []).some(h => this.hasLocalOnlyPdf(h))) {
         this.state.unsyncedAdminChanges = false;
       }
     }
@@ -2565,32 +2850,37 @@ const App = {
     });
   },
 
-  async fetchSupabaseServerSnapshot({ stateOnly = false } = {}) {
+  // Tải dữ liệu theo phiên đăng nhập. Trả { same: true } khi máy chủ không có gì mới; lỗi thì ném ra kèm err.result
+  async fetchSupabaseServerSnapshot({ stateOnly = false, force = false } = {}) {
     if (!this.isServerSyncEnabled()) return null;
-    const headers = this.getSupabaseHeaders();
-    const [stateRes, subsRes, stuRes] = await Promise.all([
-      fetch(`${this.SUPABASE_URL}/rest/v1/khao_thi_state?id=eq.main&select=updated_at,deleted_ids,exams,homeworks,students,settings`, { headers, cache: 'no-store' }).catch(() => null),
-      stateOnly
-        ? Promise.resolve(null)
-        : fetch(`${this.SUPABASE_URL}/rest/v1/khao_thi_submissions?select=id,payload&order=submitted_at.desc&limit=2000`, { headers, cache: 'no-store' }).catch(() => null),
-      fetch(`${this.SUPABASE_URL}/rest/v1/khao_thi_student_updates?select=student_id,payload,updated_at`, { headers, cache: 'no-store' }).catch(() => null)
-    ]);
+    const r = await KT.pull({ stateOnly, force });
+    if (!r.ok) {
+      const err = new Error(KT.errorText(r));
+      err.result = r;
+      throw err;
+    }
+    if (r.same) return { same: true };
 
-    const stateRows = stateRes && stateRes.ok ? await stateRes.json().catch(() => []) : [];
-    const subRows = subsRes && subsRes.ok ? await subsRes.json().catch(() => []) : [];
-    const stuRows = stuRes && stuRes.ok ? await stuRes.json().catch(() => []) : [];
+    const updatedAt = Number(r.updatedAt || 0);
+    const submissions = (Array.isArray(r.submissions) ? r.submissions : []).filter(p => p && p.id);
+    if (r.role === 'student') {
+      return {
+        role: 'student',
+        updatedAt,
+        deletedIds: Array.isArray(r.deletedIds) ? r.deletedIds : [],
+        exams: Array.isArray(r.exams) ? r.exams : [],
+        homeworks: Array.isArray(r.homeworks) ? r.homeworks : [],
+        students: Array.isArray(r.students) ? r.students : [],
+        settings: r.settings || {},
+        submissions,
+        me: r.me || null
+      };
+    }
 
-    const stateRow = Array.isArray(stateRows) && stateRows.length > 0 ? stateRows[0] : null;
-    const updatedAt = Number(stateRow?.updated_at || 0);
-    const submissions = Array.isArray(subRows)
-      ? subRows.map(r => r && r.payload).filter(p => p && p.id)
-      : [];
-    const hasStuUpdates = Array.isArray(stuRows) && stuRows.length > 0;
-
-    if (!updatedAt && !submissions.length && !hasStuUpdates) return null;
-
-    let students = (updatedAt > 0 && Array.isArray(stateRow?.students) && stateRow.students.length > 0)
-      ? stateRow.students.map(s => ({ ...s }))
+    const stuRows = Array.isArray(r.studentUpdates) ? r.studentUpdates : [];
+    const hasStuUpdates = stuRows.length > 0;
+    let students = (updatedAt > 0 && Array.isArray(r.students) && r.students.length > 0)
+      ? r.students.map(s => ({ ...s }))
       : (this.state.students || []).map(s => ({ ...s }));
 
     if (hasStuUpdates) {
@@ -2610,20 +2900,96 @@ const App = {
     }
 
     return {
+      role: 'admin',
       updatedAt,
-      deletedIds: updatedAt > 0 && Array.isArray(stateRow?.deleted_ids) ? stateRow.deleted_ids : undefined,
-      exams: updatedAt > 0 && Array.isArray(stateRow?.exams) ? stateRow.exams : undefined,
-      homeworks: updatedAt > 0 && Array.isArray(stateRow?.homeworks) ? stateRow.homeworks : undefined,
+      deletedIds: updatedAt > 0 && Array.isArray(r.deletedIds) ? r.deletedIds : undefined,
+      exams: updatedAt > 0 && Array.isArray(r.exams) ? r.exams : undefined,
+      homeworks: updatedAt > 0 && Array.isArray(r.homeworks) ? r.homeworks : undefined,
       students: (updatedAt > 0 || hasStuUpdates) ? students : undefined,
-      settings: updatedAt > 0 && stateRow?.settings ? stateRow.settings : undefined,
+      settings: updatedAt > 0 && r.settings ? r.settings : undefined,
       submissions: stateOnly ? undefined : submissions,
-      hasStudentUpdates: hasStuUpdates
+      hasStudentUpdates: hasStuUpdates,
+      accounts: r.accounts && typeof r.accounts === 'object' ? r.accounts : undefined
     };
+  },
+
+  applyServerSnapshot(snap) {
+    if (!snap || snap.same) return { changed: false };
+    if (snap.role === 'student') return this.applyStudentSnapshot(snap);
+    let accountsChanged = false;
+    if (snap.accounts) {
+      accountsChanged = JSON.stringify(this.state.accounts || {}) !== JSON.stringify(snap.accounts);
+      this.state.accounts = snap.accounts;
+    }
+    const r = this.mergeCloudState(snap);
+    return { changed: r.changed || accountsChanged };
+  },
+
+  // Học sinh: dữ liệu máy chủ THAY hẳn dữ liệu trên máy, chỉ giữ thêm bài của chính em còn đang chờ gửi
+  applyStudentSnapshot(snap) {
+    const beforeDigest = this.getCloudSyncDigest();
+    const myId = String(this.state.currentUser?.studentId || '');
+    const delSet = new Set((snap.deletedIds || []).map(x => String(x || '').trim()).filter(Boolean));
+    this.state.deletedIds = Array.from(delSet);
+    this.state.exams = snap.exams.filter(e => e && e.id).map(e => this.normalizeExamRecord({ ...e }));
+    this.state.homeworks = snap.homeworks.filter(h => h && h.id).map(h => this.normalizeHomeworkRecord({ ...h }));
+    this.state.students = snap.students.filter(s => s && s.studentId).map(s => this.normalizeStudentRecord({ ...s }));
+    this.state.settings = { ...this.getDefaultSettings(), ...snap.settings };
+
+    const onServer = new Set(snap.submissions.map(s => s.id));
+    const waiting = this.getMyPendingEntries()
+      .filter(e => !e.onlyIfMissing && !onServer.has(e.submission.id) && !delSet.has(e.submission.id))
+      .map(e => e.submission);
+    // Bài Giáo viên đã xoá vẫn còn trên máy chủ, chỉ được ghi trong deletedIds: không hiện lại
+    const kept = snap.submissions.filter(s => !delSet.has(s.id));
+    this.state.submissions = [...waiting, ...kept].sort((a, b) =>
+      String(b.submittedAt || '').localeCompare(String(a.submittedAt || ''))
+    );
+    this.state.localStateUpdatedAt = snap.updatedAt;
+
+    const me = snap.me || this.state.students.find(s => !s._peer && s.studentId === myId);
+    if (me && this.state.currentUser && this.state.currentUser.role === 'student') {
+      this.state.currentUser = { ...this.normalizeStudentRecord({ ...me }), role: 'student' };
+      this.saveSessionUser(this.state.currentUser);
+    }
+
+    const changed = beforeDigest !== this.getCloudSyncDigest();
+    if (changed) this.saveData({ markAdminDirty: false, skipAutoPush: true });
+    return { changed };
+  },
+
+  // Người chưa đăng nhập chỉ nhận phần công khai: số lượng đề/tài liệu và tài liệu mở tự do (nếu Giáo viên cho phép)
+  async syncPublicInfo({ manual = false } = {}) {
+    if (this._publicInfoPromise) return this._publicInfoPromise;
+    if (!manual && this.state.publicInfo && Date.now() - (this._publicInfoAt || 0) < 120000) return true;
+    this._publicInfoPromise = (async () => {
+      const r = await KT.publicInfo();
+      if (this.state.currentUser) return false; // vừa đăng nhập trong lúc chờ
+      if (!r.ok) {
+        if (manual) this.notify(KT.errorText(r), 'warning', 'Chưa tải được dữ liệu mới');
+        return false;
+      }
+      this._publicInfoAt = Date.now();
+      this.state.publicInfo = { counts: r.counts || {}, updatedAt: Number(r.updatedAt || 0) };
+      this.state.settings = { ...this.getDefaultSettings(), ...(r.settings || {}) };
+      this.state.homeworks = (Array.isArray(r.homeworks) ? r.homeworks : []).filter(h => h && h.id).map(h => this.normalizeHomeworkRecord({ ...h }));
+      // Không vẽ lại màn hình đăng nhập kẻo xoá mất chữ đang gõ; kho phiếu công khai đọc dữ liệu mới khi mở
+      if (manual) this.notify('Đã cập nhật dữ liệu mới nhất.', 'success', 'Đồng bộ dữ liệu hoàn tất');
+      return true;
+    })().finally(() => { this._publicInfoPromise = null; });
+    return this._publicInfoPromise;
   },
 
   async syncFromCloud({ silent = false, manual = false } = {}) {
     if (!this.isServerSyncEnabled()) return false;
-    if (this._syncFromCloudPromise) return this._syncFromCloudPromise;
+    const owner = this.getOwnerKey();
+    if (!owner) return this.syncPublicInfo({ manual });
+    if (this._syncFromCloudPromise && this._syncRun && this._syncRun.owner === owner) return this._syncFromCloudPromise;
+
+    // Lượt đồng bộ của người vừa rời máy (nếu còn chạy) sẽ thấy _syncRun đã đổi và tự bỏ kết quả
+    const run = { owner };
+    this._syncRun = run;
+    const isCurrent = () => this._syncRun === run && this.getOwnerKey() === owner;
 
     const wasInitialSync = !this.state.cloudLastSyncedAt;
     this.state.cloudSyncStatus = 'syncing';
@@ -2633,25 +2999,33 @@ const App = {
     this._syncFromCloudPromise = (async () => {
       try {
         const prevExamCount = (this.state.exams || []).length;
-        const snap = await this.fetchSupabaseServerSnapshot();
         let mergedAny = false;
-
-        if (snap) {
-          const r = this.mergeCloudState(snap);
-          if (r.changed) mergedAny = true;
+        // Trong lúc tải mà máy này vừa gửi bài/lưu thay đổi thì bản tải về đã cũ: bỏ, tải lại
+        for (let i = 0; i < 3; i++) {
+          const seq = this._cloudWriteSeq || 0;
+          const snap = await this.fetchSupabaseServerSnapshot({ force: Boolean(this._forceNextPull || wasInitialSync) });
+          if (!isCurrent()) return false;
+          // KT đã nhớ số phiên bản của lượt này; nếu không gộp xong thì lần sau phải tải lại đầy đủ
+          this._forceNextPull = true;
+          if (seq !== (this._cloudWriteSeq || 0) && i < 2) continue;
+          if (this.applyServerSnapshot(snap).changed) mergedAny = true;
+          this._forceNextPull = false;
+          break;
         }
 
-        await this.flushPendingSubmissions();
-
         this.state.cloudLastSyncedAt = Date.now();
+        await this.flushPendingSubmissions();
+        if (!isCurrent()) return false;
+
         this.state.cloudSyncStatus = 'ok';
         this.state.cloudSyncMessage = '';
         this.updateCloudSyncIndicatorsDom();
 
         // Tự động đẩy lên Server mọi đề/chuyên đề cục bộ (idb:...) hoặc thay đổi của Giáo viên chưa lưu Server
-        if (this.needsAutoServerUpload()) {
+        if (this.isAdminOwner(owner) && this.needsAutoServerUpload()) {
           this.pushAdminStateToCloud({ manual: false });
         }
+        if (this.isAdminOwner(owner)) this.enforceAdminPasswordChange();
 
         if (manual) {
           if (typeof document !== 'undefined' && !this.state.activeExam) this.renderPreservingScroll();
@@ -2669,16 +3043,26 @@ const App = {
         }
         return true;
       } catch (err) {
+        if (!isCurrent()) return false;
         this.state.cloudSyncStatus = 'error';
         this.state.cloudSyncMessage = String(err?.message || 'Lỗi kết nối máy chủ');
         this.updateCloudSyncIndicatorsDom();
+        const code = err?.result?.error;
+        if (code === 'session' || code === 'inactive') {
+          if (code === 'inactive') KT.clearSession();
+          this.handleSessionExpired(this.isAdminOwner(owner) ? 'admin' : 'student', code === 'inactive' ? 'inactive' : '');
+          return false;
+        }
         if (manual) {
           if (typeof document !== 'undefined' && !this.state.activeExam) this.renderPreservingScroll();
-          this.notify('Không thể kết nối máy chủ. Vui lòng kiểm tra mạng Internet và thử lại!', 'warning', 'Chưa tải được dữ liệu mới');
+          this.notify(err?.result ? this.state.cloudSyncMessage : 'Không thể kết nối máy chủ. Vui lòng kiểm tra mạng Internet và thử lại!', 'warning', 'Chưa tải được dữ liệu mới');
         }
         return false;
       } finally {
-        this._syncFromCloudPromise = null;
+        if (this._syncRun === run) {
+          this._syncRun = null;
+          this._syncFromCloudPromise = null;
+        }
       }
     })();
 
@@ -2706,7 +3090,8 @@ const App = {
   },
 
   async pushAdminStateToCloud({ manual = false } = {}) {
-    if (!this.isServerSyncEnabled()) return false;
+    if (!this.isServerSyncEnabled() || !this.isAdminOwner()) return false;
+    const owner = this.getOwnerKey();
     if (this._pushCloudPromise) {
       this._queuedAnotherCloudPush = true;
       return this._pushCloudPromise;
@@ -2719,10 +3104,11 @@ const App = {
     this._pushCloudPromise = (async () => {
       let ok = false;
       try {
-        // Bảo vệ dữ liệu Server: nếu phiên hiện tại chưa tải trạng thái Server lần nào, gộp nhanh chỉ bảng khao_thi_state
+        // Bảo vệ dữ liệu Server: chưa tải được trạng thái Server lần nào thì phải tải và gộp trước, không được thì chưa đẩy
         if (!this.state.cloudLastSyncedAt) {
-          const snap = await this.fetchSupabaseServerSnapshot({ stateOnly: true }).catch(() => null);
-          if (snap) this.mergeCloudState(snap);
+          const snap = await this.fetchSupabaseServerSnapshot({ stateOnly: true, force: true });
+          if (this.getOwnerKey() !== owner) return false;
+          this.applyServerSnapshot(snap);
         }
 
         const uploadSlotIfNeeded = async (currentUrl, storageKey) => {
@@ -2775,38 +3161,37 @@ const App = {
           await Promise.all(uploadJobs);
         }
 
-        const nowTs = Date.now();
+        // Đã đăng xuất trong lúc tải tệp: dữ liệu đang giữ không còn là của Giáo viên này nữa
+        if (this.getOwnerKey() !== owner) return false;
+
+        const nowTs = Math.max(Date.now(), Number(this.state.localStateUpdatedAt || 0));
         this.state.localStateUpdatedAt = nowTs;
         const safeExams = (this.state.exams || []).map(e => ({
           ...e,
           pdf_url: (e.pdf_url && e.pdf_url.startsWith('data:')) ? '' : e.pdf_url
         }));
 
-        const res = await fetch(`${this.SUPABASE_URL}/rest/v1/khao_thi_state?on_conflict=id`, {
-          method: 'POST',
-          headers: this.getSupabaseHeaders({
-            'Content-Type': 'application/json',
-            Prefer: 'resolution=merge-duplicates,return=minimal'
-          }),
-          body: JSON.stringify({
-            id: 'main',
-            updated_at: nowTs,
-            deleted_ids: this.state.deletedIds || [],
-            exams: safeExams,
-            homeworks: this.state.homeworks || [],
-            students: this.state.students || [],
-            settings: this.state.settings || {},
-            saved_at: new Date(nowTs).toISOString()
-          })
+        const dirtySeq = this._adminDirtySeq || 0;
+        const res = await KT.pushState({
+          updatedAt: nowTs,
+          deletedIds: this.state.deletedIds || [],
+          exams: safeExams,
+          homeworks: this.state.homeworks || [],
+          students: this.state.students || [],
+          settings: this.state.settings || {}
         });
+        if (this.getOwnerKey() !== owner) return Boolean(res.ok);
 
-        if (!res || !res.ok) {
-          const errText = res && typeof res.text === 'function' ? await res.text().catch(() => '') : '';
-          throw new Error(errText || `Server Save HTTP ${res ? res.status : 0}`);
+        if (!res.ok) {
+          const err = new Error(KT.errorText(res));
+          err.result = res;
+          throw err;
         }
 
-        this.state.unsyncedAdminChanges = false;
-        this.state.cloudLastSyncedAt = nowTs;
+        this._cloudWriteSeq = (this._cloudWriteSeq || 0) + 1;
+        // Vừa sửa tiếp trong lúc đang gửi thì phần mới vẫn còn chờ đồng bộ
+        if (dirtySeq === (this._adminDirtySeq || 0)) this.state.unsyncedAdminChanges = false;
+        this.state.cloudLastSyncedAt = Date.now();
         this.state.cloudSyncStatus = 'ok';
         this.state.cloudSyncMessage = '';
         this.saveData({ markAdminDirty: false, skipAutoPush: true });
@@ -2817,9 +3202,18 @@ const App = {
         }
         ok = true;
       } catch (err) {
+        if (this.getOwnerKey() !== owner) return false;
+        this.state.unsyncedAdminChanges = true;
+        this.saveData({ markAdminDirty: false, skipAutoPush: true });
         this.state.cloudSyncStatus = 'error';
         this.state.cloudSyncMessage = String(err?.message || 'Lỗi lưu máy chủ');
         this.updateCloudSyncIndicatorsDom();
+        // Lỗi mạng thì tự gửi lại sau. Lỗi khác phải báo, kẻo Giáo viên tưởng đã lưu
+        const code = err?.result?.error;
+        if (code && code !== 'network' && code !== 'session' && this._lastPushErrorShown !== this.state.cloudSyncMessage) {
+          this._lastPushErrorShown = this.state.cloudSyncMessage;
+          this.notify(`${this.state.cloudSyncMessage}\n(Thay đổi vẫn còn trên máy này nhưng chưa lên máy chủ.)`, 'warning', 'Chưa lưu được lên máy chủ');
+        }
         if (manual && this.canSafelyAutoReRender()) {
           this.renderPreservingScroll();
         }
@@ -2848,90 +3242,239 @@ const App = {
   setPendingSubmissionIds(ids) {
     if (typeof localStorage === 'undefined') return;
     try {
-      localStorage.setItem('thpt_pending_submissions', JSON.stringify([...new Set(ids)].slice(-200)));
+      localStorage.setItem('thpt_pending_submissions', JSON.stringify([...new Set(ids)]));
     } catch (_) {}
+  },
+
+  // --- HÀNG CHỜ GỬI BÀI ---
+  // Bài làm được ghi trọn vào hàng chờ TRƯỚC khi gửi và chỉ rời hàng chờ khi máy chủ đã nhận, nên mất mạng, hết phiên
+  // hay đóng trang giữa chừng đều không mất. Mỗi mục có chủ (owner): chỉ gửi khi đúng người đó đang đăng nhập.
+  getPendingEntry(subId) {
+    if (!subId) return null;
+    if (this._pendingInRam && this._pendingInRam.has(subId)) return this._pendingInRam.get(subId);
+    if (typeof localStorage === 'undefined') return null;
+    const entry = this.readLocalJson(`thpt_pending_sub:${subId}`, null);
+    return entry && entry.submission && entry.submission.id ? entry : null;
+  },
+
+  getPendingEntries() {
+    const ids = new Set([...this.getPendingSubmissionIds(), ...(this._pendingInRam ? this._pendingInRam.keys() : [])]);
+    return Array.from(ids).map(id => this.getPendingEntry(id)).filter(Boolean);
+  },
+
+  // Bài chờ của người đang đăng nhập. Điểm chấm chờ gửi thì Giáo viên nào đăng nhập cũng gửi được.
+  isMyPendingEntry(entry, owner = this.getOwnerKey()) {
+    if (!entry || !owner) return false;
+    return this.isAdminOwner(entry.owner) ? this.isAdminOwner(owner) : entry.owner === owner;
+  },
+
+  getMyPendingEntries() {
+    const owner = this.getOwnerKey();
+    return owner ? this.getPendingEntries().filter(e => this.isMyPendingEntry(e, owner)) : [];
+  },
+
+  savePendingEntry(entry) {
+    const id = entry.submission.id;
+    const raw = this.toSafeJson(entry);
+    const key = `thpt_pending_sub:${id}`;
+    if (!this._pendingInRam) this._pendingInRam = new Map();
+    this.setPendingSubmissionIds([...this.getPendingSubmissionIds(), id]);
+    let saved = this.writeLocal(key, raw);
+    if (!saved) {
+      // Máy hết chỗ: bỏ phần dữ liệu tải lại được từ máy chủ, nhường chỗ cho bài làm
+      this.removeLocal('thpt_submissions');
+      saved = this.writeLocal(key, raw);
+      if (!saved && !this.state.unsyncedAdminChanges) {
+        this.removeLocal('thpt_exams', 'thpt_homeworks');
+        saved = this.writeLocal(key, raw);
+      }
+    }
+    if (saved) {
+      if (this._pendingInRam.has(id)) this.keepDelete(`sub:${id}`);
+      this._pendingInRam.delete(id);
+    } else {
+      this.removeLocal(key);
+      this._pendingInRam.set(id, entry);
+      this.keepPut(`sub:${id}`, raw);
+    }
+  },
+
+  addPendingSubmission(submission, { owner = this.getOwnerKey(), onlyIfMissing = false } = {}) {
+    if (!submission || !submission.id) return null;
+    this._pendingSeq = (this._pendingSeq || 0) + 1;
+    const entry = { owner, submission, queuedAt: Date.now(), stamp: `${Date.now()}-${this._pendingSeq}` };
+    if (onlyIfMissing) entry.onlyIfMissing = true;
+    this.savePendingEntry(entry);
+    return entry;
+  },
+
+  removePendingSubmission(subId) {
+    this.removeLocal(`thpt_pending_sub:${subId}`);
+    if (this._pendingInRam && this._pendingInRam.has(subId)) {
+      this._pendingInRam.delete(subId);
+      this.keepDelete(`sub:${subId}`);
+    }
+    this.setPendingSubmissionIds(this.getPendingSubmissionIds().filter(id => id !== subId));
+  },
+
+  // Gửi một bài trong hàng chờ. Trả kết quả của máy chủ; bài chỉ rời hàng chờ khi máy chủ đã nhận đúng bản đó.
+  async sendPendingSubmission(subId) {
+    if (!this._sendingSubs) this._sendingSubs = new Map();
+    const running = this._sendingSubs.get(subId);
+    if (running) {
+      const r = await running.task;
+      const newer = this.getPendingEntry(subId);
+      return newer && newer.stamp !== running.stamp ? this.sendPendingSubmission(subId) : r;
+    }
+    const entry = this.getPendingEntry(subId);
+    if (!entry) return { ok: true };
+    if (!this.isMyPendingEntry(entry)) return { ok: false, error: 'session', reason: 'other_student' };
+
+    const task = KT.submit(entry.submission);
+    this._sendingSubs.set(subId, { stamp: entry.stamp, task });
+    const r = await task;
+    this._sendingSubs.delete(subId);
+
+    const cur = this.getPendingEntry(subId);
+    if (r.ok) {
+      this._cloudWriteSeq = (this._cloudWriteSeq || 0) + 1;
+      if (r.kept && !this.isAdminOwner(entry.owner)) return this.resendKeptSubmission(entry);
+      if (cur && cur.stamp === entry.stamp) this.removePendingSubmission(subId);
+    } else if (cur && cur.stamp === entry.stamp && r.error !== 'network' && r.error !== 'session') {
+      // Máy chủ không nhận (quá lớn, quá số lần trong ngày…): vẫn giữ bài, thử lại thưa dần
+      const tries = Number(cur.tries || 0) + 1;
+      this.savePendingEntry({ ...cur, tries, nextTryAt: Date.now() + Math.min(6 * 3600000, 300000 * 2 ** (tries - 1)) });
+    }
+    return r;
+  },
+
+  // Máy chủ giữ bản đã chấm (kept) và không ghi bài vừa gửi. Nếu đó là bản nộp lại khác nội dung thì gửi thành bài mới, không được bỏ.
+  async resendKeptSubmission(entry) {
+    const sub = entry.submission;
+    const snap = await KT.pull({ force: true });
+    this._forceNextPull = true;
+    if (!snap.ok) return snap;
+    const onServer = (snap.submissions || []).find(s => s && s.id === sub.id);
+    const cur = this.getPendingEntry(sub.id);
+    if (!cur || cur.stamp !== entry.stamp) return { ok: true, kept: true };
+    if (!onServer || onServer.submittedAt === sub.submittedAt) {
+      this.removePendingSubmission(sub.id);
+      return { ok: true, kept: true };
+    }
+    const safeStu = String(sub.studentId || 'HS').replace(/[^A-Za-z0-9]/g, '');
+    const again = { ...sub, id: `${sub.isHomework ? 'HWSUB' : 'SUB'}-${Date.now()}-${safeStu}` };
+    this.addPendingSubmission(again, { owner: entry.owner });
+    this.removePendingSubmission(sub.id);
+    if (this.getOwnerKey() === entry.owner) {
+      this.state.submissions = [again, onServer, ...(this.state.submissions || []).filter(s => s && s.id !== sub.id)];
+      this.saveData({ markAdminDirty: false, skipAutoPush: true });
+    }
+    return this.sendPendingSubmission(again.id);
+  },
+
+  // Gửi phần hồ sơ em vừa đổi (chỉ phần thay đổi); máy chủ trả lại hồ sơ đã gộp
+  async sendMyStudentUpdate(changes) {
+    const owner = this.getOwnerKey();
+    const r = await KT.studentUpdate(changes);
+    this._cloudWriteSeq = (this._cloudWriteSeq || 0) + 1;
+    if (r.ok && r.student && this.getOwnerKey() === owner) this.applyMyStudentRecord(r.student);
+    return r;
+  },
+
+  applyMyStudentRecord(record) {
+    const u = this.state.currentUser;
+    if (!record || !u || u.role !== 'student' || u._isTeacherPreview) return;
+    const mine = this.normalizeStudentRecord({ ...record, studentId: u.studentId });
+    const others = (this.state.students || []).filter(s => s && (s._peer || s.studentId !== u.studentId));
+    this.state.students = [mine, ...others];
+    this.state.currentUser = { ...mine, role: 'student' };
+    this.saveSessionUser(this.state.currentUser);
+    this.saveData({ markAdminDirty: false, skipAutoPush: true });
   },
 
   async pushStudentSubmissionToCloud(submission, studentUpdate = null) {
     if (!this.isServerSyncEnabled()) return false;
     let ok = true;
     const tasks = [];
+    const byAdmin = this.isAdminOwner();
 
     if (submission && submission.id) {
-      tasks.push((async () => {
-        try {
-          const res = await fetch(`${this.SUPABASE_URL}/rest/v1/khao_thi_submissions?on_conflict=id`, {
-            method: 'POST',
-            headers: this.getSupabaseHeaders({
-              'Content-Type': 'application/json',
-              Prefer: 'resolution=merge-duplicates,return=minimal'
-            }),
-            body: JSON.stringify({
-              id: submission.id,
-              student_id: String(submission.studentId || 'HS'),
-              exam_id: String(submission.examId || 'EXAM'),
-              submitted_at: submission.submittedAt || new Date().toISOString(),
-              payload: submission,
-              updated_at: submission.updatedAt || new Date().toISOString()
-            })
-          });
-          if (res && res.ok) {
-            this.setPendingSubmissionIds(this.getPendingSubmissionIds().filter(id => id !== submission.id));
-          } else {
-            ok = false;
-            this.setPendingSubmissionIds([...this.getPendingSubmissionIds(), submission.id]);
-          }
-        } catch (_) {
-          ok = false;
-          this.setPendingSubmissionIds([...this.getPendingSubmissionIds(), submission.id]);
-        }
-      })());
+      this.addPendingSubmission(submission);
+      tasks.push(this.sendPendingSubmission(submission.id).then((r) => {
+        if (r.ok) return;
+        ok = false;
+        this.notifySubmissionWaiting(r, byAdmin);
+      }));
     }
 
     if (studentUpdate && studentUpdate.studentId) {
-      tasks.push((async () => {
-        try {
-          const res = await fetch(`${this.SUPABASE_URL}/rest/v1/khao_thi_student_updates?on_conflict=student_id`, {
-            method: 'POST',
-            headers: this.getSupabaseHeaders({
-              'Content-Type': 'application/json',
-              Prefer: 'resolution=merge-duplicates,return=minimal'
-            }),
-            body: JSON.stringify({
-              student_id: studentUpdate.studentId,
-              payload: studentUpdate,
-              updated_at: studentUpdate.updatedAt || new Date().toISOString()
-            })
-          });
-          if (!res || !res.ok) ok = false;
-        } catch (_) {
-          ok = false;
-        }
-      })());
+      tasks.push(KT.studentUpdate(studentUpdate).then((r) => {
+        this._cloudWriteSeq = (this._cloudWriteSeq || 0) + 1;
+        if (!r.ok) ok = false;
+      }));
     }
 
     if (tasks.length) await Promise.all(tasks);
     return ok;
   },
 
+  // Gửi nhiều bài một lượt (chấm lại cả đề, đổi mã học sinh): ghi hết vào hàng chờ trước rồi mới gửi dần
+  async pushManySubmissionsToCloud(list) {
+    if (!this.isServerSyncEnabled()) return false;
+    const ids = (list || []).map(s => this.addPendingSubmission(s)).filter(Boolean).map(e => e.submission.id);
+    let next = 0;
+    let ok = true;
+    const worker = async () => {
+      while (next < ids.length) {
+        const r = await this.sendPendingSubmission(ids[next++]);
+        if (r.ok) continue;
+        ok = false;
+        if (r.error === 'network' || r.error === 'session') next = ids.length; // phần còn lại nằm trong hàng chờ, lần đồng bộ sau gửi tiếp
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    return ok;
+  },
+
+  // Bài chưa lên được máy chủ: nói rõ là bài vẫn còn trên máy và em cần làm gì
+  notifySubmissionWaiting(r, byAdmin = false) {
+    if (byAdmin) {
+      if (r.error !== 'network' && r.error !== 'session') this.notify(KT.errorText(r), 'warning', 'Chưa lưu được điểm lên máy chủ');
+      return;
+    }
+    if (r.error === 'session') {
+      this.notify('Phiên đăng nhập đã hết hạn nên bài vừa nộp chưa lên được máy chủ.\nBài đã được lưu trên máy này. Em đăng nhập lại bằng đúng tài khoản của mình, hệ thống sẽ tự gửi bài.', 'warning', 'Bài đang chờ gửi');
+    } else if (r.error === 'network') {
+      this.notify('Chưa gửi được bài lên máy chủ vì mạng đang trục trặc.\nBài đã được lưu trên máy này và sẽ tự gửi khi có mạng trở lại. Em đừng xoá dữ liệu trình duyệt trước khi gửi xong.', 'warning', 'Bài đang chờ gửi');
+    } else {
+      this.notify(`${KT.errorText(r)}\nBài vẫn được lưu trên máy này. Em báo Thầy để được hỗ trợ.`, 'warning', 'Máy chủ chưa nhận bài');
+    }
+  },
+
   async deleteStudentUpdateFromCloud(studentId) {
     if (!this.isServerSyncEnabled() || !studentId) return;
-    try {
-      await fetch(`${this.SUPABASE_URL}/rest/v1/khao_thi_student_updates?student_id=eq.${encodeURIComponent(studentId)}`, {
-        method: 'DELETE',
-        headers: this.getSupabaseHeaders()
-      });
-    } catch (_) {}
+    await KT.deleteStudentUpdate(studentId);
+    this._cloudWriteSeq = (this._cloudWriteSeq || 0) + 1;
   },
 
   async flushPendingSubmissions() {
     if (!this.isServerSyncEnabled()) return;
-    const pendingIds = this.getPendingSubmissionIds();
-    if (!pendingIds.length) return;
-    await Promise.all(pendingIds.map((subId) => {
-      const sub = (this.state.submissions || []).find(s => s.id === subId);
-      return sub ? this.pushStudentSubmissionToCloud(sub) : Promise.resolve();
-    }));
+    const owner = this.getOwnerKey();
+    for (const entry of this.getMyPendingEntries()) {
+      const id = entry.submission.id;
+      if (entry.onlyIfMissing) {
+        // Bài cũ sót lại từ bản trước: đã có trên máy chủ (hoặc Thầy đã xoá) thì thôi
+        if (!this.state.cloudLastSyncedAt) continue;
+        if ((this.state.deletedIds || []).includes(id) || (this.state.submissions || []).some(s => s && s.id === id)) {
+          this.removePendingSubmission(id);
+          continue;
+        }
+      }
+      if (Number(entry.nextTryAt || 0) > Date.now()) continue;
+      const r = await this.sendPendingSubmission(id);
+      if (this.getOwnerKey() !== owner) return;
+      if (!r.ok && (r.error === 'network' || r.error === 'session')) return;
+    }
   },
 
   // Hệ thống Hộp thoại Thông báo & Xác nhận đồng bộ giao diện toàn web
@@ -3075,13 +3618,13 @@ const App = {
     if (!user) return;
     if (user._isTeacherPreview) {
       if (this.state._savedAdminUser) {
-        const adminRaw = JSON.stringify(this.state._savedAdminUser);
+        const adminRaw = this.toSafeJson(this.state._savedAdminUser);
         try { if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('thpt_current_user', adminRaw); } catch (_) {}
         try { if (typeof localStorage !== 'undefined') localStorage.setItem('thpt_current_user', adminRaw); } catch (_) {}
       }
       return;
     }
-    const raw = JSON.stringify(user);
+    const raw = this.toSafeJson(user);
     try { if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('thpt_current_user', raw); } catch (_) {}
     try { if (typeof localStorage !== 'undefined') localStorage.setItem('thpt_current_user', raw); } catch (_) {}
   },
@@ -3091,80 +3634,171 @@ const App = {
     try { if (typeof localStorage !== 'undefined') localStorage.removeItem('thpt_current_user'); } catch (_) {}
   },
 
+  // Mở lại trang: phiên do máy chủ cấp (KT.session) quyết định ai đang đăng nhập, hồ sơ nhớ trên máy chỉ để hiện ngay
   checkSession() {
-    let session = null;
-    try {
-      session = (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('thpt_current_user'))
-        || (typeof localStorage !== 'undefined' && localStorage.getItem('thpt_current_user'))
-        || null;
-    } catch (_) {}
-    if (session) {
-      let parsed = null;
-      try { parsed = JSON.parse(session); } catch (_) { parsed = null; }
-      if (!parsed || typeof parsed !== 'object') {
+    let cached = null;
+    try { cached = JSON.parse((typeof sessionStorage !== 'undefined' && sessionStorage.getItem('thpt_current_user')) || 'null'); } catch (_) {}
+    if (!cached) cached = this.readLocalJson('thpt_current_user', null);
+
+    const session = KT.session();
+    if (!session) {
+      if (cached) {
         this.clearSessionUser();
-        return;
+        KT.clearSession();
+        if (!this.state.loginNotice) this.state.loginNotice = 'expired';
       }
-      if (parsed.role === 'admin' && this.state.admin) {
-        this.state.currentUser = { ...this.state.admin };
-        this.saveSessionUser(this.state.currentUser);
-      } else if (parsed.role === 'student') {
-        const fresh = this.state.students.find(x => x.studentId === parsed.studentId);
-        this.state.currentUser = fresh ? { role: 'student', ...fresh } : { ...parsed, grade: this.getStudentGrade(parsed) };
-        if (!this.state.studentHwGradeFilter || this.state.studentHwGradeFilter === 'ALL') {
-          this.state.studentHwGradeFilter = String(this.getStudentGrade(this.state.currentUser));
-        }
-        this.saveSessionUser(this.state.currentUser);
-      } else {
-        this.state.currentUser = parsed;
+      return;
+    }
+    const owner = this.getOwnerKey({ role: session.role, username: session.id, studentId: session.id });
+    const mine = cached && this.getOwnerKey(cached) === owner ? cached : null;
+    if (session.role === 'admin') {
+      const found = this.findAdminAccount(session.id);
+      this.state.currentUser = { username: session.id, ...(mine || {}), ...(found || {}), role: 'admin' };
+      delete this.state.currentUser.password;
+      this.state.admin = this.state.currentUser;
+    } else {
+      const fresh = this.state.students.find(x => x && !x._peer && this.getOwnerKey({ role: 'student', studentId: x.studentId }) === owner);
+      this.state.currentUser = { ...this.normalizeStudentRecord({ studentId: session.id, ...(mine || {}), ...(fresh || {}) }), role: 'student' };
+      if (!this.state.studentHwGradeFilter || this.state.studentHwGradeFilter === 'ALL') {
+        this.state.studentHwGradeFilter = String(this.getStudentGrade(this.state.currentUser));
       }
     }
+    this.saveSessionUser(this.state.currentUser);
   },
 
   loginStudent(studentId, password) {
-    const s = this.state.students.find(
-      x => x.studentId.trim().toUpperCase() === studentId.trim().toUpperCase() && x.password === password
-    );
-    if (!s) {
-      this.notify('Mã học sinh hoặc mật khẩu không chính xác! Vui lòng kiểm tra lại.', 'error', 'Đăng nhập thất bại');
-      return false;
-    }
-    if (s.status !== 'active') {
-      this.notify('Tài khoản của bạn đang bị tạm khóa. Vui lòng liên hệ Thầy/Cô giáo để mở khóa.', 'warning', 'Tài khoản tạm khóa');
-      return false;
-    }
-    this.state.currentUser = { role: 'student', ...s };
-    this.state.studentHwGradeFilter = String(this.getStudentGrade(s));
-    this.state.studentHwChapterFilter = 'ALL';
-    this.saveSessionUser(this.state.currentUser);
-    this.render();
-    this.syncFromCloud({ silent: true });
-    return true;
+    return this.signIn('student', studentId, password);
   },
 
   loginAdmin(username, password) {
-    const inputUser = String(username || '').trim().toUpperCase();
-    const admins = Array.isArray(this.state.admins) && this.state.admins.length > 0
-      ? this.state.admins
-      : [this.state.admin || INITIAL_SEED_DATA.admin];
-    const found = admins.find(a => String(a.username || '').trim().toUpperCase() === inputUser && a.password === password);
-    if (found) {
-      this.state.currentUser = { ...found, role: 'admin', email: found.email || this.ADMIN_RECOVERY_EMAIL };
-      this.saveSessionUser(this.state.currentUser);
-      this.render();
-      this.syncFromCloud({ silent: true });
-      return true;
-    }
-    this.notify('Tên đăng nhập hoặc mật khẩu Quản trị không chính xác!', 'error', 'Đăng nhập thất bại');
-    return false;
+    return this.signIn('admin', username, password);
   },
 
-  logout() {
+  // Đăng nhập qua máy chủ. Trả Promise<boolean>.
+  async signIn(role, id, password) {
+    const r = await KT.login(role, id, password);
+    if (!r.ok) {
+      this.notify(KT.errorText(r), r.error === 'wrong' ? 'error' : 'warning', 'Đăng nhập thất bại');
+      return false;
+    }
+    const user = { ...(r.user || {}) };
+    delete user.password;
+    const session = KT.session() || {};
+    const realRole = r.role === 'admin' || r.role === 'student' ? r.role : role;
+
+    // Máy còn dữ liệu của người trước: cất thay đổi chưa đồng bộ của Giáo viên, xoá phần còn lại
+    this.stashAdminChanges();
+    this.resetDataState();
+    this.state._savedAdminUser = null;
+    this.state.adminPreviewAsStudent = false;
+    this._expiredRole = '';
+    this.state.loginNotice = '';
+
+    if (realRole === 'admin') {
+      this.state.currentUser = { username: session.id || String(id || '').trim(), ...user, role: 'admin' };
+      this.state.admin = this.state.currentUser;
+    } else {
+      this.state.currentUser = { ...this.normalizeStudentRecord({ studentId: session.id || String(id || '').trim(), ...user }), role: 'student' };
+      this.state.studentHwGradeFilter = String(this.getStudentGrade(this.state.currentUser));
+      this.state.studentHwChapterFilter = 'ALL';
+    }
+    this.takeOverLocalData(this.getOwnerKey());
+    this.saveSessionUser(this.state.currentUser);
+    this.state.homeworks = [];
+    this.state.settings = this.getDefaultSettings();
+    this.state.cloudLastSyncedAt = 0;
+    if (realRole === 'admin') {
+      this.restoreAdminStash();
+    } else {
+      this.state.students = [this.normalizeStudentRecord({ ...this.state.currentUser })];
+    }
+    this.saveData({ markAdminDirty: false, skipAutoPush: true });
+
+    // Chờ dữ liệu về rồi mới mở trang (tối đa 8 giây) để không hiện trang trống như thể mất dữ liệu
+    const owner = this.getOwnerKey();
+    const synced = this.syncFromCloud({ silent: true });
+    if (this.isServerSyncEnabled()) await Promise.race([synced, new Promise(res => setTimeout(res, 8000))]);
+    if (this.getOwnerKey() !== owner) return true;
+    this.render();
+    if (r.mustChange) this.askChangeWeakPassword(realRole);
+    return true;
+  },
+
+  // Mật khẩu yếu: Giáo viên bắt buộc đổi ngay, học sinh chỉ được nhắc và có thể để sau
+  askChangeWeakPassword(role) {
+    if (role === 'admin') {
+      this.state.adminMustChangePassword = true;
+      this.enforceAdminPasswordChange();
+      return;
+    }
+    this.showDialog({
+      type: 'warning',
+      title: 'Nên đổi mật khẩu',
+      message: 'Mật khẩu em đang dùng rất dễ đoán, người khác có thể vào xem điểm hoặc nộp bài thay em. Em nên đổi mật khẩu riêng (ít nhất 6 ký tự).',
+      confirmText: 'Đổi ngay',
+      cancelText: 'Để sau',
+      onConfirm: () => this.showStudentSelfEditModal()
+    });
+  },
+
+  // Phiên đăng nhập kết thúc (hết hạn, bị thu hồi, hoặc cửa sổ khác đăng nhập tài khoản khác).
+  // Đang làm bài thi hoặc còn hộp thoại đang mở thì chưa đụng tới, chờ xong việc mới về màn hình đăng nhập.
+  handleSessionExpired(role, notice = '', { force = false } = {}) {
+    if (!this.state.currentUser) {
+      this._expiredRole = '';
+      return;
+    }
+    const other = KT.session();
+    if (other && this.getOwnerKey({ role: other.role, username: other.id, studentId: other.id }) === this.getOwnerKey()) {
+      this._expiredRole = ''; // đã đăng nhập lại đúng người này
+      return;
+    }
+    const modalOpen = typeof document !== 'undefined' && typeof document.querySelector === 'function' && Boolean(document.querySelector('[id$="Modal"]'));
+    const busy = Boolean(this.state.activeExam) || this._holdExpiry
+      || (!force && (modalOpen || Boolean(this.state.activeSubmissionDetailId)));
+    if (busy) {
+      this._expiredRole = role;
+      this._expiredNotice = notice;
+      return;
+    }
+    this.stashAdminChanges();
+    this.leaveAccount(notice || this._expiredNotice || (other ? 'other' : 'expired'));
+  },
+
+  leaveIfExpired(opts = {}) {
+    if (this._expiredRole) this.handleSessionExpired(this._expiredRole, '', opts);
+    return !this.state.currentUser;
+  },
+
+  // Đăng xuất: bài chờ gửi luôn được giữ lại; Giáo viên còn thay đổi chưa lưu lên máy chủ thì đẩy lên trước
+  async logout() {
+    if (this.isAdminOwner() && this.isServerSyncEnabled() && !this._expiredRole && this.needsAutoServerUpload()) {
+      const owner = this.getOwnerKey();
+      await this.pushAdminStateToCloud({ manual: false });
+      if (this.getOwnerKey() !== owner) return true;
+      if (this.needsAutoServerUpload()) {
+        const go = await this.confirmDialog(
+          'Còn thay đổi chưa lưu được lên máy chủ.\nNếu đăng xuất bây giờ, phần này được giữ trên máy đang dùng và chỉ gửi lên khi Thầy/Cô đăng nhập lại ở chính máy này.',
+          null,
+          { title: 'Chưa lưu xong', confirmText: 'Vẫn đăng xuất', cancelText: 'Ở lại' }
+        );
+        if (go === false || this.getOwnerKey() !== owner) return false;
+      }
+    }
+    this.stashAdminChanges();
+    const done = KT.logout();
+    this.leaveAccount('');
+    await done;
+    return true;
+  },
+
+  // Rời tài khoản trên máy này và về màn hình đăng nhập
+  leaveAccount(notice = '') {
     this.clearIntervalTimer();
     this.resetExamMonitorState();
     if (typeof document !== 'undefined') {
       document.body.classList.remove('in-exam');
-      document.querySelectorAll('[id$="Modal"], #appSystemDialog, #selfEditStudentModal, #adminProfileModal, #addAdminModal, #changeAdminPassModal').forEach(el => el.remove());
+      document.querySelectorAll('[id$="Modal"], #appSystemDialog, #selfEditStudentModal, #adminProfileModal, #addAdminModal, #changeAdminPassModal, #forceAdminPasswordBox').forEach(el => el.remove());
     }
     this.state.currentUser = null;
     this.state.adminPreviewAsStudent = false;
@@ -3182,8 +3816,20 @@ const App = {
     this.state.examStatusFilter = 'ALL';
     this.state.studentGradeFilter = 'ALL';
     this.state.adminGradeFilter = 'ALL';
-    this.clearSessionUser();
+    this.state.adminMustChangePassword = false;
+    this._expiredRole = '';
+    this._expiredNotice = '';
+    this._examQuestionsCache = {};
+    // Cửa sổ khác đang dùng tài khoản khác thì hồ sơ nhớ chung trên máy là của người đó
+    if (KT.session()) {
+      try { if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem('thpt_current_user'); } catch (_) {}
+    } else {
+      this.clearSessionUser();
+    }
+    this.clearPersonalData();
+    this.state.loginNotice = notice;
     this.render();
+    this.syncFromCloud({ silent: true });
   },
 
   // 3. Quản lý Giao diện (Sáng / Dịu mắt / Tối), Bộ màu tùy chỉnh & Độ tương phản WCAG
@@ -4146,6 +4792,9 @@ const App = {
     const appContainer = document.getElementById('app');
     if (!appContainer) return;
 
+    // Phiên hết hạn lúc đang bận (làm bài, mở hộp thoại): giờ đã rảnh thì về màn hình đăng nhập
+    if (this._expiredRole && !this.state.activeExam && this.leaveIfExpired()) return;
+
     if (this.state.activeExam) {
       this.renderExamRoom(appContainer);
       return;
@@ -4193,13 +4842,7 @@ const App = {
     if (!idEl || !passEl) return false;
     const id = this.forceUppercaseInput(idEl);
     const pass = passEl.value;
-    const matchedLocal = this.state.students.some(
-      x => x.studentId.trim().toUpperCase() === id.trim().toUpperCase() && x.password === pass
-    );
-    if (!matchedLocal) {
-      await this.syncFromCloud({ silent: true });
-    }
-    const ok = this.loginStudent(id, pass);
+    const ok = await this.withLoginBusy(passEl, () => this.loginStudent(id, pass));
     if (ok) {
       document.getElementById('publicCurriculumModal')?.remove();
       this.setStudentMainTab('homeworks');
@@ -4547,6 +5190,7 @@ const App = {
                     <span>Sau khi đăng nhập sẽ mở thẳng mục <strong>${deepLinkNoticeLabel}</strong>.</span>
                   </div>
                 ` : ''}
+                ${this.renderLoginNoticeHtml()}
 
                 <!-- Form Học sinh -->
                 <form id="studentLoginForm" onsubmit="event.preventDefault(); App.handleStudentLogin();" class="space-y-4 ${activeTab === 'student' ? '' : 'hidden'}">
@@ -4567,7 +5211,12 @@ const App = {
                   </div>
 
                   <div>
-                    <label for="loginStudentPass" class="block text-xs font-bold uppercase tracking-wider text-slate-700">Mật khẩu</label>
+                    <div class="flex items-center justify-between gap-2">
+                      <label for="loginStudentPass" class="block text-xs font-bold uppercase tracking-wider text-slate-700">Mật khẩu</label>
+                      <button type="button" id="forgotStudentPassBtn" onclick="App.showForgotPasswordHelp('student')" class="text-xs font-bold text-indigo-700 hover:underline cursor-pointer">
+                        Quên mật khẩu?
+                      </button>
+                    </div>
                     <div class="mt-1.5 relative">
                       <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
                         <i class="fa-solid fa-lock"></i>
@@ -4605,7 +5254,7 @@ const App = {
                   <div>
                     <div class="flex items-center justify-between gap-2">
                       <label for="loginAdminPass" class="block text-xs font-bold uppercase tracking-wider text-slate-700">Mật khẩu Quản trị</label>
-                      <button type="button" id="forgotAdminPassBtn" onclick="App.requestAdminPasswordReset()" class="text-xs font-bold text-indigo-700 hover:underline cursor-pointer">
+                      <button type="button" id="forgotAdminPassBtn" onclick="App.showForgotPasswordHelp('admin')" class="text-xs font-bold text-indigo-700 hover:underline cursor-pointer">
                         Quên mật khẩu?
                       </button>
                     </div>
@@ -5633,21 +6282,69 @@ const App = {
   async handleStudentLogin() {
     const idEl = document.getElementById('loginStudentId');
     const id = this.forceUppercaseInput(idEl);
-    const pass = document.getElementById('loginStudentPass').value;
-    const matchedLocal = this.state.students.some(
-      x => x.studentId.trim().toUpperCase() === id.trim().toUpperCase() && x.password === pass
-    );
-    if (!matchedLocal) {
-      await this.syncFromCloud({ silent: true });
-    }
-    this.loginStudent(id, pass);
+    const passEl = document.getElementById('loginStudentPass');
+    return this.withLoginBusy(passEl, () => this.loginStudent(id, passEl.value));
   },
 
-  handleAdminLogin() {
+  async handleAdminLogin() {
     const userEl = document.getElementById('loginAdminUser');
     const user = this.forceUppercaseInput(userEl);
-    const pass = document.getElementById('loginAdminPass').value;
-    this.loginAdmin(user, pass);
+    const passEl = document.getElementById('loginAdminPass');
+    return this.withLoginBusy(passEl, () => this.loginAdmin(user, passEl.value));
+  },
+
+  // Khóa nút trong lúc chờ máy chủ trả lời để không bấm đúp
+  async withLoginBusy(inputEl, task, busyText = 'Đang đăng nhập...') {
+    if (this._loginBusy) return false;
+    this._loginBusy = true;
+    const form = inputEl && typeof inputEl.closest === 'function' ? inputEl.closest('form') : null;
+    const btn = form ? form.querySelector('button[type="submit"]') : null;
+    const oldHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i><span>' + busyText + '</span>';
+    }
+    try {
+      return await task();
+    } finally {
+      this._loginBusy = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = oldHtml;
+      }
+    }
+  },
+
+  // Dòng báo nhẹ ở màn hình đăng nhập: vì sao phải đăng nhập lại, còn gì chưa gửi trên máy này
+  renderLoginNoticeHtml() {
+    const texts = {
+      upgrade: 'Hệ thống vừa nâng cấp bảo mật. Vui lòng đăng nhập lại một lần, mã đăng nhập và mật khẩu vẫn như cũ.',
+      expired: 'Phiên đăng nhập đã kết thúc. Vui lòng đăng nhập lại để tiếp tục.',
+      other: 'Một tài khoản khác vừa đăng nhập trên máy này ở cửa sổ khác. Muốn dùng tài khoản của mình ở đây thì đăng nhập lại.',
+      inactive: 'Tài khoản đang bị khóa. Vui lòng liên hệ Thầy để được mở lại.'
+    };
+    const lines = [];
+    if (texts[this.state.loginNotice]) lines.push(texts[this.state.loginNotice]);
+    const waiting = this.getPendingEntries().filter(e => !e.onlyIfMissing && !this.isAdminOwner(e.owner)).length;
+    if (waiting > 0) {
+      lines.push(`Máy này còn ${waiting} bài làm chưa gửi được. Em nào đã làm bài thì đăng nhập đúng tài khoản của mình, hệ thống sẽ tự gửi.`);
+    }
+    if (lines.length === 0) return '';
+    return `
+      <div id="loginNotice" class="mb-3.5 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-start gap-2">
+        <i class="fa-solid fa-circle-info mt-0.5 shrink-0"></i>
+        <div class="space-y-1">${lines.map(t => `<p>${t}</p>`).join('')}</div>
+      </div>
+    `;
+  },
+
+  // Quên mật khẩu: không còn tự đặt lại qua email, chỉ hướng dẫn tìm đúng người cấp lại
+  showForgotPasswordHelp(role = 'student') {
+    if (role === 'admin') {
+      this.notify('Thầy/Cô nhờ một tài khoản quản trị khác đăng nhập và đặt lại mật khẩu trong mục Tài khoản Quản trị.\nNếu không còn tài khoản nào vào được, đặt lại trong bảng điều khiển Supabase của trang.', 'info', 'Quên mật khẩu Quản trị');
+      return;
+    }
+    this.notify(`Em nhắn Thầy Chí (Zalo ${this.TEACHER_PHONE}) kèm họ tên và lớp để được cấp mật khẩu mới.`, 'info', 'Quên mật khẩu');
   },
 
   // Xác định khối lớp chuẩn (6 – 12) của học sinh: ưu tiên trường grade, dự phòng tách từ tên lớp
@@ -7198,7 +7895,7 @@ const App = {
                 <span class="text-slate-400 mr-1.5 font-medium"><i class="fa-solid fa-people-roof mr-1 text-teal-600"></i>Lớp:</span>
                 <select onchange="App.onReadingFilterInput('admin', 'class', this.value)" class="bg-transparent font-bold text-slate-700 outline-none cursor-pointer">
                   <option value="ALL" ${cFilter === 'ALL' ? 'selected' : ''}>Tất cả nhóm lớp</option>
-                  ${allClasses.map(c => `<option value="${this.escapeHtmlAttr(c)}" ${this.isSameClassName(cFilter, c) ? 'selected' : ''}>Lớp ${c}</option>`).join('')}
+                  ${allClasses.map(c => `<option value="${this.escapeHtmlAttr(c)}" ${this.isSameClassName(cFilter, c) ? 'selected' : ''}>Lớp ${this.escapeHtmlAttr(c)}</option>`).join('')}
                 </select>
               </div>
             ` : ''}
@@ -7363,6 +8060,13 @@ const App = {
     };
   },
 
+  hasSubmissionExam(sub) {
+    const sampleId = typeof SAMPLE_EXAM_2027 !== 'undefined' ? SAMPLE_EXAM_2027.id : null;
+    return Boolean(sub && ((sampleId && sub.examId === sampleId)
+      || (this.state.exams || []).some(e => e && e.id === sub.examId)
+      || this.findHomeworkById(sub.homeworkId || sub.examId)));
+  },
+
   resolveSubmissionExamOrHw(sub) {
     if (!sub) return SAMPLE_EXAM_2027;
     const foundExam = (this.state.exams || []).find(e => e && e.id === sub.examId);
@@ -7523,7 +8227,7 @@ const App = {
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
             ${groups.map(g => {
               const safeAttr = this.escapeHtmlAttr(g.name);
-              const safeJs = g.name.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+              const safeJs = this.jsId(g.name);
               const hwCount = (this.state.homeworks || []).filter(hw => hw.itemKind === 'homework' && ((hw.accessType === 'class' && (hw.allowedClasses || []).some(c => this.isSameClassName(c, g.name))) || hw.accessType === 'all' || (hw.accessType === 'grade' && Number(hw.grade) === g.grade))).length;
               return `
                 <div class="p-4 rounded-2xl border border-slate-200 bg-white hover:border-indigo-200 transition flex flex-col justify-between gap-3 shadow-2xs">
@@ -7821,11 +8525,11 @@ const App = {
               ${(this.state.students || []).map(st => `
                 <label class="bm-stu-row flex items-center justify-between px-3.5 py-2 hover:bg-indigo-50/40 cursor-pointer" data-search="${this.escapeHtmlAttr((st.fullName + ' ' + st.studentId + ' ' + (st.className || '')).toLowerCase())}">
                   <span class="flex items-center gap-2.5 min-w-0">
-                    <input type="checkbox" name="bulkMoveStuCheck" value="${st.studentId}" class="rounded text-indigo-600">
-                    <span class="font-bold text-slate-900 truncate">${st.fullName}</span>
-                    <span class="font-mono text-indigo-600">${st.studentId}</span>
+                    <input type="checkbox" name="bulkMoveStuCheck" value="${this.escapeHtmlAttr(st.studentId)}" class="rounded text-indigo-600">
+                    <span class="font-bold text-slate-900 truncate">${this.escapeHtmlAttr(st.fullName)}</span>
+                    <span class="font-mono text-indigo-600">${this.escapeHtmlAttr(st.studentId)}</span>
                   </span>
-                  <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold shrink-0">K${this.getStudentGrade(st)} • ${st.className || '12'}</span>
+                  <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold shrink-0">K${this.getStudentGrade(st)} • ${this.escapeHtmlAttr(st.className || '12')}</span>
                 </label>
               `).join('')}
             </div>
@@ -7894,6 +8598,10 @@ const App = {
   redeemReward(rewardId, skipConfirm = false) {
     const u = this.state.currentUser;
     if (!u || u.role !== 'student') return false;
+    if (u._isTeacherPreview) {
+      this.notify('Đang xem thử như học sinh nên không đổi thưởng được. Chỉ học sinh mới gửi được yêu cầu này.', 'info', 'Chế độ xem thử');
+      return false;
+    }
     const reward = this.getRewardCatalog().find(r => r.id === rewardId && r.active !== false);
     if (!reward) {
       this.notify('Phần thưởng này hiện không khả dụng!', 'warning', 'Không thể đổi thưởng');
@@ -7953,16 +8661,45 @@ const App = {
     this.saveSessionUser(this.state.currentUser);
 
     this.saveData();
-    this.pushStudentSubmissionToCloud(null, student);
-
-    if (typeof confetti === 'function') {
-      try { confetti({ particleCount: 90, spread: 65, origin: { y: 0.65 } }); } catch (_) {}
-    }
     if (typeof document !== 'undefined') {
       this.render();
     }
-    this.notify(`Đã đổi thành công "${reward.title}" (-${reward.cost} điểm)! Giáo viên đã nhận được yêu cầu trao thưởng của bạn.`, 'success', 'Đổi phần thưởng thành công');
+    if (this.isServerSyncEnabled()) {
+      this.sendRedemption(redemption);
+    } else {
+      this.announceRedemption(redemption);
+    }
     return true;
+  },
+
+  announceRedemption(redemption) {
+    if (typeof confetti === 'function') {
+      try { confetti({ particleCount: 90, spread: 65, origin: { y: 0.65 } }); } catch (_) {}
+    }
+    this.notify(`Đã đổi thành công "${redemption.rewardTitle}" (-${redemption.cost} điểm)! Giáo viên đã nhận được yêu cầu trao thưởng của bạn.`, 'success', 'Đổi phần thưởng thành công');
+  },
+
+  // Gửi yêu cầu đổi quà; máy chủ không nhận thì hoàn lại điểm trên màn hình và báo rõ
+  async sendRedemption(redemption) {
+    const owner = this.getOwnerKey();
+    const r = await this.sendMyStudentUpdate({ redemptions: [redemption] });
+    const accepted = r.ok && (!r.student || (r.student.redemptions || []).some(x => x && x.id === redemption.id));
+    if (accepted) {
+      if (this.getOwnerKey() === owner && this.canSafelyAutoReRender()) this.renderPreservingScroll();
+      this.announceRedemption(redemption);
+      return true;
+    }
+    if (this.getOwnerKey() === owner) {
+      const u = this.state.currentUser;
+      const drop = (rec) => ({ ...rec, redemptions: (rec.redemptions || []).filter(x => x && x.id !== redemption.id) });
+      this.state.students = (this.state.students || []).map(s => (s && s.studentId === u.studentId ? drop(s) : s));
+      this.state.currentUser = drop(u);
+      this.saveSessionUser(this.state.currentUser);
+      this.saveData();
+      if (this.canSafelyAutoReRender()) this.renderPreservingScroll();
+    }
+    this.notify(`${r.ok ? 'Em đang có quá nhiều yêu cầu chờ Thầy duyệt.' : KT.errorText(r)}\nYêu cầu đổi "${redemption.rewardTitle}" chưa được ghi nhận và điểm chưa bị trừ.`, 'warning', 'Chưa đổi được phần thưởng');
+    return false;
   },
 
   fulfillRewardRedemption(studentId, redemptionId) {
@@ -8362,8 +9099,8 @@ const App = {
                 return `
                   <div class="p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 bg-white">
                     <div class="min-w-0">
-                      <div class="font-bold text-xs sm:text-sm text-slate-900">${r.rewardTitle}</div>
-                      <div class="text-[11px] text-slate-500 mt-0.5">${new Date(r.createdAt).toLocaleString('vi-VN')} • Mức đổi: <strong class="font-mono text-amber-700">${r.cost} điểm</strong></div>
+                      <div class="font-bold text-xs sm:text-sm text-slate-900">${this.escapeHtmlAttr(r.rewardTitle)}</div>
+                      <div class="text-[11px] text-slate-500 mt-0.5">${new Date(r.createdAt).toLocaleString('vi-VN')} • Mức đổi: <strong class="font-mono text-amber-700">${this.escapeHtmlAttr(r.cost)} điểm</strong></div>
                     </div>
                     <div class="shrink-0">${badge}</div>
                   </div>
@@ -8449,8 +9186,8 @@ const App = {
               <div class="h-6 w-px bg-slate-200 hidden lg:block"></div>
 
               <div class="text-right hidden lg:block">
-                <div class="text-sm font-bold text-slate-800 font-serif">${u.fullName}${u.nickname ? ` <span class="text-xs font-sans font-semibold text-amber-700">(${u.nickname})</span>` : ''}</div>
-                <div class="text-xs text-slate-500">Mã HS: <span class="font-mono font-semibold text-indigo-600">${u.studentId}</span> • Khối ${this.getStudentGrade(u)} • Lớp ${u.className || '12'}</div>
+                <div class="text-sm font-bold text-slate-800 font-serif">${this.escapeHtmlAttr(u.fullName)}${u.nickname ? ` <span class="text-xs font-sans font-semibold text-amber-700">(${this.escapeHtmlAttr(u.nickname)})</span>` : ''}</div>
+                <div class="text-xs text-slate-500">Mã HS: <span class="font-mono font-semibold text-indigo-600">${this.escapeHtmlAttr(u.studentId)}</span> • Khối ${this.getStudentGrade(u)} • Lớp ${this.escapeHtmlAttr(u.className || '12')}</div>
               </div>
               ${this.isTeacherPreviewingAsStudent() ? `
                 <button type="button" id="studentHeaderBackToAdminBtn" onclick="App.toggleAdminStudentViewMode(false)" class="ui-btn px-2.5 sm:px-3.5 bg-[#650f12] hover:bg-[#3d0709] text-[#ffe27d] border border-[#ffe27d]/60 shadow-xs text-xs font-extrabold" title="Quay lại Trang Giáo Viên (Admin) ngay lập tức">
@@ -8477,10 +9214,10 @@ const App = {
                   <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
                   <span>Lớp Toán Anh Chí · Tài khoản đang hoạt động</span>
                 </div>
-                <h2 class="text-xl sm:text-3xl font-extrabold font-serif tracking-tight text-white">Xin chào, ${u.fullName}${u.nickname ? ` (${u.nickname})` : ''}!</h2>
+                <h2 class="text-xl sm:text-3xl font-extrabold font-serif tracking-tight text-white">Xin chào, ${this.escapeHtmlAttr(u.fullName)}${u.nickname ? ` (${this.escapeHtmlAttr(u.nickname)})` : ''}!</h2>
                 <p class="text-[#f7ebe0]/90 text-xs sm:text-sm mt-1">
-                  Mã học sinh: <strong class="font-mono tracking-wider text-[#ffe27d]">${u.studentId}</strong>${u.nickname ? ` • Biệt danh: <strong>${u.nickname}</strong>` : ''} • Khối: <strong>Khối ${this.getStudentGrade(u)}</strong> • Lớp: <strong>${u.className || '12'}</strong>
-                  ${u.phone ? ` • SĐT: <strong>${u.phone}</strong>` : ''}
+                  Mã học sinh: <strong class="font-mono tracking-wider text-[#ffe27d]">${this.escapeHtmlAttr(u.studentId)}</strong>${u.nickname ? ` • Biệt danh: <strong>${this.escapeHtmlAttr(u.nickname)}</strong>` : ''} • Khối: <strong>Khối ${this.getStudentGrade(u)}</strong> • Lớp: <strong>${this.escapeHtmlAttr(u.className || '12')}</strong>
+                  ${u.phone ? ` • SĐT: <strong>${this.escapeHtmlAttr(u.phone)}</strong>` : ''}
                 </p>
                 <div class="mt-3.5 grid grid-cols-1 xs:grid-cols-2 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2">
                   <button type="button" onclick="App.showStudentSelfEditModal()" class="xs:col-span-2 sm:col-span-1 ui-btn bg-white/15 hover:bg-white/25 text-white backdrop-blur-md border border-white/25 shadow-xs">
@@ -8528,7 +9265,7 @@ const App = {
                 <i class="fa-solid fa-bell"></i>
               </div>
               <div class="min-w-0">
-                <div class="text-xs sm:text-sm font-extrabold text-amber-950">Nhóm lớp ${u.className || ('Khối ' + this.getStudentGrade(u))} đang có ${pendingBtvn.length} Bài Tập Về Nhà chưa nộp!</div>
+                <div class="text-xs sm:text-sm font-extrabold text-amber-950">Nhóm lớp ${this.escapeHtmlAttr(u.className || ('Khối ' + this.getStudentGrade(u)))} đang có ${pendingBtvn.length} Bài Tập Về Nhà chưa nộp!</div>
                 <p class="text-[11px] sm:text-xs text-amber-800 truncate mt-0.5">Bài gần nhất: <strong>${pendingBtvn[0].title}</strong> ${pendingBtvn[0].dueAt ? `• ${this.getHomeworkDueStatus(pendingBtvn[0]).label}` : ''}</p>
               </div>
             </div>
@@ -8741,7 +9478,7 @@ const App = {
                 <div>
                   <h3 class="text-lg font-bold text-slate-900 flex items-center flex-wrap gap-2">
                     <span><i class="fa-solid fa-layer-group text-indigo-600 mr-2"></i>Bài Tập Về Nhà &amp; Chuyên Đề (${allowedHomeworks.length})</span>
-                    <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">Lớp ${u.className || ('Khối ' + this.getStudentGrade(u))}</span>
+                    <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">Lớp ${this.escapeHtmlAttr(u.className || ('Khối ' + this.getStudentGrade(u)))}</span>
                   </h3>
                   <p class="text-xs text-slate-500 mt-0.5">Bài tập về nhà giao riêng cho lớp (${assignedBtvn.length} BTVN • ${pendingBtvn.length} chưa nộp) và kho Chuyên Đề / Phiếu Bài Tập theo lộ trình</p>
                 </div>
@@ -8859,7 +9596,7 @@ const App = {
                 ` : (() => {
                   const cmp = this.getStudentPeerComparison(u);
                   const scopeLabel = cmp.scope === 'class'
-                    ? `Lớp ${cmp.myClass || ('K' + cmp.myGrade)}`
+                    ? `Lớp ${this.escapeHtmlAttr(cmp.myClass || ('K' + cmp.myGrade))}`
                     : `Toàn Khối ${cmp.myGrade}`;
                   return `
                     <!-- TAB 2: BẢNG SO SÁNH LỚP CỦA BẠN HOẶC TOÀN KHỐI CỦA BẠN -->
@@ -8875,7 +9612,7 @@ const App = {
                             <div class="bg-white p-1 rounded-xl border border-slate-200 grid grid-cols-2 sm:inline-flex text-xs font-semibold shadow-2xs w-full sm:w-auto">
                               <button type="button" id="studentCompareScopeBtn_class" onclick="App.setStudentCompareMode('class')" class="px-2.5 sm:px-3 py-1.5 rounded-lg transition cursor-pointer flex items-center justify-center gap-1.5 min-w-0 ${cmp.scope === 'class' ? 'bg-indigo-600 text-white font-bold shadow-xs' : 'text-slate-600 hover:text-slate-900'}">
                                 <i class="fa-solid fa-chalkboard-user shrink-0"></i>
-                                <span class="truncate">Lớp (${cmp.myClass || ('K' + cmp.myGrade)})</span>
+                                <span class="truncate">Lớp (${this.escapeHtmlAttr(cmp.myClass || ('K' + cmp.myGrade))})</span>
                               </button>
                               <button type="button" id="studentCompareScopeBtn_grade" onclick="App.setStudentCompareMode('grade')" class="px-2.5 sm:px-3 py-1.5 rounded-lg transition cursor-pointer flex items-center justify-center gap-1.5 min-w-0 ${cmp.scope === 'grade' ? 'bg-indigo-600 text-white font-bold shadow-xs' : 'text-slate-600 hover:text-slate-900'}">
                                 <i class="fa-solid fa-layer-group shrink-0"></i>
@@ -8885,7 +9622,7 @@ const App = {
                           ` : `
                             <span class="px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-bold inline-flex items-center gap-1.5">
                               <i class="fa-solid ${cmp.scope === 'class' ? 'fa-chalkboard-user' : 'fa-layer-group'}"></i>
-                              <span>${cmp.scope === 'class' ? `Chỉ trong Lớp của bạn (${cmp.myClass || ('K' + cmp.myGrade)})` : `Chỉ trong Toàn Khối ${cmp.myGrade}`}</span>
+                              <span>${cmp.scope === 'class' ? `Chỉ trong Lớp của bạn (${this.escapeHtmlAttr(cmp.myClass || ('K' + cmp.myGrade))})` : `Chỉ trong Toàn Khối ${cmp.myGrade}`}</span>
                             </span>
                           `}
                         </div>
@@ -8973,9 +9710,10 @@ const App = {
                             <tbody class="divide-y divide-slate-100">
                               ${cmp.rankedList.map((item, rIdx) => {
                                 const isMe = item.student.studentId === u.studentId;
-                                const isAnon = this.state.settings.anonymizeOtherStudents && !isMe;
+                                const hasName = Boolean((item.student.nickname || '').trim() || (item.student.fullName || '').trim());
+                                const isAnon = !isMe && Boolean(this.state.settings.anonymizeOtherStudents || (item.student._peer && !hasName));
                                 const displayName = isMe ? `${this.getStudentDisplayName(u)} (Bạn)` : (isAnon ? `Học sinh ẩn danh #${rIdx + 1}` : this.getStudentDisplayName(item.student));
-                                const displayId = isMe ? u.studentId : (isAnon ? 'HS******' : item.student.studentId);
+                                const displayId = isMe ? u.studentId : (isAnon ? 'HS******' : (item.student._peer ? '--' : item.student.studentId));
                                 const avgStr = item.avg >= 0 ? item.avg.toFixed(2) : '--';
 
                                 let rankMedal = '<span class="text-xs text-slate-400">--</span>';
@@ -8992,14 +9730,14 @@ const App = {
                                 else if (item.avg >= 0) rankBadge = '<span class="px-2 py-0.5 rounded-full text-xs font-bold bg-rose-100 text-rose-800">Yếu</span>';
 
                                 return `
-                                  <tr data-peer-student="${isAnon ? 'ANON' : item.student.studentId}" class="${isMe ? 'bg-indigo-50/70 border-y-2 border-indigo-400 font-bold' : 'hover:bg-slate-50/80'} transition">
+                                  <tr data-peer-student="${isAnon || item.student._peer ? 'ANON' : this.escapeHtmlAttr(item.student.studentId)}" class="${isMe ? 'bg-indigo-50/70 border-y-2 border-indigo-400 font-bold' : 'hover:bg-slate-50/80'} transition">
                                     <td class="px-4 py-3.5 text-center">${rankMedal}</td>
-                                    <td class="px-4 py-3.5 font-mono text-xs ${isMe ? 'text-indigo-800 font-extrabold' : 'text-slate-500'}">${displayId}</td>
+                                    <td class="px-4 py-3.5 font-mono text-xs ${isMe ? 'text-indigo-800 font-extrabold' : 'text-slate-500'}">${this.escapeHtmlAttr(displayId)}</td>
                                     <td class="px-5 py-3.5 text-sm ${isMe ? 'text-indigo-900 font-extrabold flex items-center space-x-1.5' : 'text-slate-700'}">
-                                      <span>${displayName}</span>
+                                      <span>${this.escapeHtmlAttr(displayName)}</span>
                                       ${isMe ? `<span class="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold">Chính Bạn</span>` : ''}
                                     </td>
-                                    <td class="px-4 py-3.5 text-center text-xs font-semibold text-slate-600 whitespace-nowrap">K${this.getStudentGrade(item.student)} • ${item.student.className || '12'}</td>
+                                    <td class="px-4 py-3.5 text-center text-xs font-semibold text-slate-600 whitespace-nowrap">K${this.getStudentGrade(item.student)} • ${this.escapeHtmlAttr(item.student.className || '12')}</td>
                                     ${item.examScores.map(sc => `
                                       <td class="px-4 py-3.5 text-center font-mono text-xs">
                                         ${sc !== null ? `
@@ -9085,12 +9823,12 @@ const App = {
                         <tbody class="divide-y divide-slate-100">
                           ${myExamSubmissions.map(sub => `
                             <tr class="hover:bg-slate-50/80 transition">
-                              <td class="px-5 py-4 font-bold text-slate-900">${sub.examTitle}</td>
-                              <td class="px-3 py-4 text-center font-bold text-xs text-indigo-700">Lần ${sub.attemptNumber || 1}</td>
+                              <td class="px-5 py-4 font-bold text-slate-900">${this.escapeHtmlAttr(sub.examTitle)}</td>
+                              <td class="px-3 py-4 text-center font-bold text-xs text-indigo-700">Lần ${this.escapeHtmlAttr(sub.attemptNumber || 1)}</td>
                               <td class="px-3 py-4 text-center">
                                 ${(sub.tabSwitches || 0) > 0 || (sub.screenshotCount || 0) > 0 ? `
                                   <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-red-100 text-red-700 border border-red-200" title="Đã ghi nhận rời màn hình hoặc chụp màn hình">
-                                    <i class="fa-solid ${(sub.screenshotCount || 0) > 0 ? 'fa-camera' : 'fa-triangle-exclamation'} mr-1"></i>${sub.tabSwitches || sub.screenshotCount} lần${(sub.screenshotCount || 0) > 0 ? ` (${sub.screenshotCount} chụp)` : ''}
+                                    <i class="fa-solid ${(sub.screenshotCount || 0) > 0 ? 'fa-camera' : 'fa-triangle-exclamation'} mr-1"></i>${this.escapeHtmlAttr(sub.tabSwitches || sub.screenshotCount)} lần${(sub.screenshotCount || 0) > 0 ? ` (${this.escapeHtmlAttr(sub.screenshotCount)} chụp)` : ''}
                                   </span>
                                 ` : `
                                   <span class="text-emerald-600 text-xs font-medium inline-flex items-center gap-1">
@@ -9099,23 +9837,23 @@ const App = {
                                 `}
                               </td>
                               <td class="px-5 py-4 text-xs text-slate-500">${new Date(sub.submittedAt).toLocaleString('vi-VN')}</td>
-                              <td class="px-4 py-4 text-center font-mono font-semibold text-slate-700">${sub.scoreResult.part1.score}đ</td>
-                              <td class="px-4 py-4 text-center font-mono font-semibold text-slate-700">${sub.scoreResult.part2.score}đ</td>
-                              <td class="px-4 py-4 text-center font-mono text-xs font-semibold">${sub.scoreResult.part3.score}đ</td>
+                              <td class="px-4 py-4 text-center font-mono font-semibold text-slate-700">${this.escapeHtmlAttr(sub.scoreResult.part1.score)}đ</td>
+                              <td class="px-4 py-4 text-center font-mono font-semibold text-slate-700">${this.escapeHtmlAttr(sub.scoreResult.part2.score)}đ</td>
+                              <td class="px-4 py-4 text-center font-mono text-xs font-semibold">${this.escapeHtmlAttr(sub.scoreResult.part3.score)}đ</td>
                               <td class="px-4 py-4 text-center font-mono text-xs font-semibold">
                                 ${sub.scoreResult.part4 && sub.scoreResult.part4.totalQuestions > 0
                                   ? (sub.scoreResult.part4.pendingManual
                                     ? '<span class="px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-sans font-bold">Chờ chấm</span>'
-                                    : `${sub.scoreResult.part4.score}đ`)
+                                    : `${this.escapeHtmlAttr(sub.scoreResult.part4.score)}đ`)
                                   : '<span class="text-slate-300">—</span>'}
                               </td>
                               <td class="px-4 py-4 text-center">
                                 <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold ${sub.scoreResult.totalScore >= 8.0 ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'}">
-                                  ${sub.scoreResult.totalScore} / ${Number(sub.scoreResult.maxTotal || 10).toFixed(1)}
+                                  ${this.escapeHtmlAttr(sub.scoreResult.totalScore)} / ${Number(sub.scoreResult.maxTotal || 10).toFixed(1)}
                                 </span>
                               </td>
                               <td class="px-5 py-4 text-right">
-                                <button onclick="App.viewSubmissionDetail('${sub.id}')" class="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer">
+                                <button onclick="App.viewSubmissionDetail('${this.jsId(sub.id)}')" class="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer">
                                   <i class="fa-solid fa-eye"></i><span>Chi tiết</span>
                                 </button>
                               </td>
@@ -9151,7 +9889,7 @@ const App = {
                           ${myHwSubmissions.map(sub => `
                             <tr class="hover:bg-slate-50/80 transition">
                               <td class="px-5 py-3.5 font-bold text-slate-900">
-                                <div>${sub.examTitle}</div>
+                                <div>${this.escapeHtmlAttr(sub.examTitle)}</div>
                                 ${sub.isLate ? '<span class="inline-block mt-0.5 px-2 py-0.2 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">Nộp muộn</span>' : '<span class="inline-block mt-0.5 px-2 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">Đúng hạn</span>'}
                               </td>
                               <td class="px-3 py-3.5 text-center text-xs font-semibold text-slate-600">${sub.hwMode === 'interactive' ? 'Điền đáp án' : 'Nộp ảnh vở'}</td>
@@ -9159,13 +9897,13 @@ const App = {
                               <td class="px-4 py-3.5 text-center">
                                 ${sub.pendingManualGrade
                                   ? '<span class="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-xs font-bold">Chờ thầy chấm</span>'
-                                  : `<span class="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-extrabold font-mono">${sub.scoreResult.totalScore} / ${Number(sub.scoreResult.maxTotal || 10).toFixed(1)}</span>`}
+                                  : `<span class="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-extrabold font-mono">${this.escapeHtmlAttr(sub.scoreResult.totalScore)} / ${Number(sub.scoreResult.maxTotal || 10).toFixed(1)}</span>`}
                               </td>
                               <td class="px-5 py-3.5 text-xs text-slate-600 max-w-xs">
                                 ${sub.teacherComment ? `<span class="font-medium text-slate-800">${this.escapeHtmlAttr(sub.teacherComment)}</span>` : '<span class="text-slate-400 italic">Chưa có nhận xét</span>'}
                               </td>
                               <td class="px-5 py-3.5 text-right">
-                                <button onclick="${sub.hwMode === 'interactive' ? `App.viewSubmissionDetail('${sub.id}')` : `App.viewPhotoHomeworkSubmissionModal('${sub.id}')`}" class="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer">
+                                <button onclick="${sub.hwMode === 'interactive' ? `App.viewSubmissionDetail('${this.jsId(sub.id)}')` : `App.viewPhotoHomeworkSubmissionModal('${this.jsId(sub.id)}')`}" class="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer">
                                   <i class="fa-solid fa-eye"></i><span>Xem bài</span>
                                 </button>
                               </td>
@@ -9418,8 +10156,8 @@ const App = {
               <div class="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                 ${attemptsCount > 0 ? `
                   <div class="grid grid-cols-1 xs:grid-cols-2 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2 w-full sm:w-auto">
-                    <button type="button" onclick="App.viewSubmissionDetail('${latestSub.id}')" class="min-w-0 ui-btn bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100">
-                      <i class="fa-solid fa-eye shrink-0"></i><span>Xem lại (${latestSub.scoreResult.totalScore}đ)</span>
+                    <button type="button" onclick="App.viewSubmissionDetail('${this.jsId(latestSub.id)}')" class="min-w-0 ui-btn bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100">
+                      <i class="fa-solid fa-eye shrink-0"></i><span>Xem lại (${this.escapeHtmlAttr(latestSub.scoreResult.totalScore)}đ)</span>
                     </button>
                     <button type="button" onclick="App.confirmRetakeExam('${ex.id}')" class="min-w-0 ui-btn text-white bg-amber-600 hover:bg-amber-700 shadow-xs">
                       <i class="fa-solid fa-rotate-right shrink-0"></i><span>Thi Lại (Lần ${attemptsCount + 1})</span>
@@ -9707,7 +10445,7 @@ const App = {
                   <label class="inline-flex items-center justify-between gap-1.5 px-3 py-2 rounded-xl bg-white border border-amber-200 cursor-pointer hover:border-amber-400 font-bold text-slate-800">
                     <span class="inline-flex items-center gap-1.5 truncate">
                       <input type="checkbox" name="curAccessClassPick" value="${this.escapeHtmlAttr(cg.name)}" ${checked ? 'checked' : ''} class="rounded text-amber-600">
-                      <span class="truncate">${cg.name}</span>
+                      <span class="truncate">${this.escapeHtmlAttr(cg.name)}</span>
                     </span>
                     <span class="text-[10px] font-mono text-slate-400 shrink-0">K${cg.grade}</span>
                   </label>
@@ -10211,7 +10949,7 @@ const App = {
                           <div class="flex flex-wrap items-center gap-1 mt-1">
                             ${isHw ? `<span class="px-1.5 py-0.2 rounded text-[10px] font-extrabold bg-[#650f12] text-white">${hw.hwMode === 'interactive' ? 'BTVN Trực tuyến' : 'BTVN Ảnh vở'}</span>` : ''}
                             ${!canDownload && !isAdmin && hasPdf ? '<span class="px-1.5 py-0.2 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200"><i class="fa-solid fa-lock mr-0.5"></i>Chỉ xem onl</span>' : ''}
-                            ${latestSub ? `<span class="px-1.5 py-0.2 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">${latestSub.pendingManualGrade && latestSub.hwMode !== 'interactive' ? 'Đã nộp • Chờ chấm' : `Đã nộp: ${latestSub.scoreResult.totalScore}đ`}</span>` : ''}
+                            ${latestSub ? `<span class="px-1.5 py-0.2 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">${latestSub.pendingManualGrade && latestSub.hwMode !== 'interactive' ? 'Đã nộp • Chờ chấm' : `Đã nộp: ${this.escapeHtmlAttr(latestSub.scoreResult.totalScore)}đ`}</span>` : ''}
                             ${isAdmin && Array.isArray(hw.allowedClasses) && hw.allowedClasses.length ? `<span class="px-1.5 py-0.2 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">Lớp: ${hw.allowedClasses.join(', ')}</span>` : ''}
                           </div>
                         </td>
@@ -10396,7 +11134,7 @@ const App = {
                                         <span class="px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 font-mono font-bold text-[10px]">${this.escapeHtmlAttr(hw.code || hw.id)}</span>
                                         ${this.getWorksheetTexStructureSummary(hw).total > 0 ? `<span class="px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold"><i class="fa-solid fa-code mr-0.5"></i>${this.escapeHtmlAttr(this.getWorksheetTexStructureSummary(hw).label)}</span>` : ''}
                                         ${!canDownload && !isAdmin && hasPdf ? '<span class="px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold"><i class="fa-solid fa-lock mr-0.5"></i>Chỉ xem onl</span>' : ''}
-                                        ${latestSub ? `<span class="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">${latestSub.pendingManualGrade ? 'Đã nộp • Chờ chấm' : `Điểm: ${latestSub.scoreResult.totalScore}đ`}</span>` : ''}
+                                        ${latestSub ? `<span class="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">${latestSub.pendingManualGrade ? 'Đã nộp • Chờ chấm' : `Điểm: ${this.escapeHtmlAttr(latestSub.scoreResult.totalScore)}đ`}</span>` : ''}
                                       </div>
                                       <div class="text-xs sm:text-[13px] font-bold text-slate-900 leading-snug">${this.escapeHtmlAttr(hw.title)}</div>
                                       ${hasPdf ? `<div class="mt-2">${this.renderWorksheetFileVariantsButtonsHtml(hw, { scope, layout: 'tree' })}</div>` : ''}
@@ -10589,7 +11327,7 @@ const App = {
             if (latestSub.pendingManualGrade) {
               statusBadge = `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200"><i class="fa-solid fa-circle-check mr-1"></i>Đã nộp${latestSub.isLate ? ' (Muộn)' : ''} • Chờ thầy chấm</span>`;
             } else {
-              statusBadge = `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300"><i class="fa-solid fa-award mr-1"></i>Điểm: ${latestSub.scoreResult.totalScore}/${Number(latestSub.scoreResult.maxTotal || hw.maxScore || 10).toFixed(1)}đ</span>`;
+              statusBadge = `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300"><i class="fa-solid fa-award mr-1"></i>Điểm: ${this.escapeHtmlAttr(latestSub.scoreResult.totalScore)}/${Number(latestSub.scoreResult.maxTotal || hw.maxScore || 10).toFixed(1)}đ</span>`;
             }
           }
 
@@ -10637,7 +11375,7 @@ const App = {
                     </button>
                   ` : ''}
                   ${latestSub ? `
-                    <button type="button" onclick="App.viewSubmissionDetail('${latestSub.id}')" class="ui-btn bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold text-xs">
+                    <button type="button" onclick="App.viewSubmissionDetail('${this.jsId(latestSub.id)}')" class="ui-btn bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold text-xs">
                       <i class="fa-solid fa-eye"></i><span>Xem kết quả &amp; đáp án</span>
                     </button>
                   ` : ''}
@@ -10648,8 +11386,8 @@ const App = {
                     </button>
                   ` : ''}
                   ${latestSub ? `
-                    <button type="button" onclick="App.viewPhotoHomeworkSubmissionModal('${latestSub.id}')" class="ui-btn bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-xs">
-                      <i class="fa-solid fa-images"></i><span>Xem bài đã nộp (${(latestSub.photoImages || []).length} ảnh)</span>
+                    <button type="button" onclick="App.viewPhotoHomeworkSubmissionModal('${this.jsId(latestSub.id)}')" class="ui-btn bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-xs">
+                      <i class="fa-solid fa-images"></i><span>Xem bài đã nộp (${[].concat(latestSub.photoImages || []).length} ảnh)</span>
                     </button>
                   ` : ''}
                 `}
@@ -10744,7 +11482,7 @@ const App = {
 
     document.getElementById('submitPhotoHwModal')?.remove();
     const prevSub = this.getStudentLatestHwSubmission(hw.id, u.studentId);
-    this.state.tempPhotoHwImages = prevSub && Array.isArray(prevSub.photoImages) ? [...prevSub.photoImages] : [];
+    this.state.tempPhotoHwImages = this.onlySafeImages(prevSub && prevSub.photoImages);
     const dueMeta = this.getHomeworkDueStatus(hw);
     const safeTitleJs = String(hw.title || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
@@ -10875,9 +11613,11 @@ const App = {
     const safeStu = String(u.studentId || 'HS').replace(/[^A-Za-z0-9]/g, '');
     const existing = this.getStudentLatestHwSubmission(hw.id, u.studentId);
     const maxScore = Number(hw.maxScore || 10) || 10;
+    // Bài đã chấm thì máy chủ không cho ghi đè: nộp lại phải là một bài mới
+    const canReplace = Boolean(existing && existing.pendingManualGrade && !existing.gradedAt);
 
     const sub = {
-      id: existing ? existing.id : `HWSUB-${Date.now()}-${safeStu}`,
+      id: canReplace ? existing.id : `HWSUB-${Date.now()}-${safeStu}`,
       examId: hw.id,
       homeworkId: hw.id,
       examTitle: hw.title,
@@ -10927,7 +11667,7 @@ const App = {
     const hw = this.findHomeworkById(sub.homeworkId || sub.examId);
     document.getElementById('viewPhotoHwSubModal')?.remove();
 
-    const imgs = Array.isArray(sub.photoImages) ? sub.photoImages : [];
+    const imgs = this.onlySafeImages(sub.photoImages);
     const modal = document.createElement('div');
     modal.id = 'viewPhotoHwSubModal';
     modal.className = 'fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm overflow-y-auto animate-fade-in';
@@ -10935,8 +11675,8 @@ const App = {
       <div class="bg-white rounded-3xl max-w-2xl w-full max-h-[90vh] flex flex-col border border-slate-200 shadow-2xl overflow-hidden">
         <div class="px-4 sm:px-6 py-4 border-b border-slate-100 bg-slate-50 flex items-center justify-between gap-2 shrink-0">
           <div>
-            <h3 class="font-extrabold text-sm sm:text-base text-slate-900">${sub.examTitle}</h3>
-            <p class="text-xs text-slate-500 mt-0.5">Học sinh: <strong>${sub.studentName}</strong> (${sub.studentId}) • Nộp lúc: ${new Date(sub.submittedAt).toLocaleString('vi-VN')} ${sub.isLate ? '• <strong class="text-rose-600">Nộp muộn</strong>' : '• <strong class="text-emerald-600">Đúng hạn</strong>'}</p>
+            <h3 class="font-extrabold text-sm sm:text-base text-slate-900">${this.escapeHtmlAttr(sub.examTitle)}</h3>
+            <p class="text-xs text-slate-500 mt-0.5">Học sinh: <strong>${this.escapeHtmlAttr(sub.studentName)}</strong> (${this.escapeHtmlAttr(sub.studentId)}) • Nộp lúc: ${new Date(sub.submittedAt).toLocaleString('vi-VN')} ${sub.isLate ? '• <strong class="text-rose-600">Nộp muộn</strong>' : '• <strong class="text-emerald-600">Đúng hạn</strong>'}</p>
           </div>
           <button type="button" onclick="document.getElementById('viewPhotoHwSubModal')?.remove()" class="w-8 h-8 rounded-full hover:bg-slate-200 text-slate-500 flex items-center justify-center cursor-pointer">
             <i class="fa-solid fa-xmark"></i>
@@ -10948,7 +11688,7 @@ const App = {
             <div>
               <div class="font-bold uppercase tracking-wider text-[11px] ${sub.pendingManualGrade ? 'text-amber-800' : 'text-emerald-800'}">Kết quả chấm BTVN</div>
               <div class="text-lg font-extrabold mt-0.5 ${sub.pendingManualGrade ? 'text-amber-900' : 'text-emerald-900'}">
-                ${sub.pendingManualGrade ? 'Đang chờ Giáo viên chấm điểm' : `${sub.scoreResult.totalScore} / ${sub.scoreResult.maxTotal || 10} điểm (${sub.scoreResult.rank})`}
+                ${sub.pendingManualGrade ? 'Đang chờ Giáo viên chấm điểm' : `${this.escapeHtmlAttr(sub.scoreResult.totalScore)} / ${this.escapeHtmlAttr(sub.scoreResult.maxTotal || 10)} điểm (${this.escapeHtmlAttr(sub.scoreResult.rank)})`}
               </div>
             </div>
             ${(!sub.pendingManualGrade && hw && hw.solutionPdfUrl && hw.allowViewSolution !== false) ? `
@@ -10997,6 +11737,7 @@ const App = {
   async startInteractiveHomework(hwId) {
     const hw = this.findHomeworkById(hwId);
     if (!hw) return;
+    if (this._expiredRole && this.leaveIfExpired({ force: true })) return;
     if (this.state.currentUser?.role === 'student' && !this.isStudentAllowedHomework(hw, this.state.currentUser)) {
       this.notify('Bạn chưa được phân quyền làm bài tập về nhà này!', 'error', 'Chưa được cấp quyền');
       return;
@@ -11055,6 +11796,7 @@ const App = {
   async startExam(examId) {
     const exam = this.state.exams.find(e => e.id === examId);
     if (!exam) return;
+    if (this._expiredRole && this.leaveIfExpired({ force: true })) return;
     if (this.state.currentUser?.role === 'student' && !this.isStudentAllowedExam(exam, this.state.currentUser)) {
       this.notify('Bạn chưa được cấp quyền tham gia bài kiểm tra này!', 'error', 'Chưa được cấp quyền');
       return;
@@ -11420,8 +12162,8 @@ const App = {
             <div class="min-w-0 flex-1 overflow-hidden">
               <h2 class="text-xs sm:text-sm font-bold font-serif text-slate-900 truncate max-w-[120px] xs:max-w-[180px] sm:max-w-none">${ex.title}</h2>
               <div class="text-[11px] text-slate-500 flex items-center gap-x-1.5 overflow-hidden mt-0.5">
-                <span class="hidden sm:inline truncate">Học sinh: <strong>${u.fullName}</strong> (${u.studentId})</span>
-                <span id="examHeaderMobStuCode" class="${guardOn && vCount > 0 ? 'hidden' : ''} sm:hidden font-mono font-bold text-slate-700 truncate">${u.studentId}</span>
+                <span class="hidden sm:inline truncate">Học sinh: <strong>${this.escapeHtmlAttr(u.fullName)}</strong> (${this.escapeHtmlAttr(u.studentId)})</span>
+                <span id="examHeaderMobStuCode" class="${guardOn && vCount > 0 ? 'hidden' : ''} sm:hidden font-mono font-bold text-slate-700 truncate">${this.escapeHtmlAttr(u.studentId)}</span>
                 <span class="text-indigo-600 font-bold shrink-0 whitespace-nowrap">${guardOn && vCount > 0 ? '' : '• '}Lần ${this.state.currentAttemptNumber || 1}</span>
                 <span id="examGuardActiveBadge" class="${guardOn && vCount === 0 ? 'inline-flex' : 'hidden'} items-center gap-1 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-md text-emerald-700 font-bold text-[10px] shrink-0" title="Đang bật cảnh báo chụp màn hình & thoát ứng dụng khi thi">
                   <i class="fa-solid fa-shield-halved"></i><span class="hidden sm:inline">Giám sát BẬT</span>
@@ -12290,7 +13032,7 @@ const App = {
             ${p4List.map(q => {
               const entry = (this.state.answers.part4 && this.state.answers.part4[q.id]) || { text: '', images: [] };
               const qMax = +GradingSystem.getQuestionMaxPoints(ex, 'part4', q).toFixed(2);
-              const imgs = Array.isArray(entry.images) ? entry.images : [];
+              const imgs = this.onlySafeImages(entry.images);
               const st = this.getQuestionProgressState('p4', q.id);
               const vis = this.getRowVisualClasses('p4', st);
               return `
@@ -12307,7 +13049,7 @@ const App = {
                       <span class="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 font-mono font-bold text-[11px]">${qMax} điểm</span>
                     </div>
                   </div>
-                  <textarea rows="3" placeholder="Trình bày lời giải tóm tắt hoặc ghi kết quả cuối cùng của Câu ${q.id}..." oninput="App.handlePart4TextInput(${q.id}, this.value)" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-800 focus:border-indigo-500 outline-none">${String(entry.text || '').replace(/</g, '&lt;')}</textarea>
+                  <textarea rows="3" placeholder="Trình bày lời giải tóm tắt hoặc ghi kết quả cuối cùng của Câu ${q.id}..." oninput="App.handlePart4TextInput(${q.id}, this.value)" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-800 focus:border-indigo-500 outline-none">${this.escapeHtmlAttr(entry.text || '')}</textarea>
                   <div class="flex flex-wrap items-center justify-between gap-2">
                     <input type="file" id="p4ImgInput_${q.id}" accept="image/*" multiple class="hidden" onchange="App.handlePart4ImageSelect(event, ${q.id})">
                     <button type="button" onclick="App.suppressAntiCheatTemporarily(90000); document.getElementById('p4ImgInput_${q.id}').click();" class="ui-btn px-3 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs">
@@ -12414,7 +13156,7 @@ const App = {
     modal.onclick = () => modal.remove();
     modal.innerHTML = `
       <div class="relative max-w-4xl max-h-[90vh] w-full flex flex-col items-center">
-        <img src="${src}" alt="Ảnh phóng to" class="max-h-[84vh] max-w-full rounded-2xl shadow-2xl object-contain bg-white">
+        <img src="${this.onlySafeImages([src])[0] || ''}" alt="Ảnh phóng to" class="max-h-[84vh] max-w-full rounded-2xl shadow-2xl object-contain bg-white">
         <button type="button" class="mt-3 ui-btn bg-white text-slate-800 px-4">Đóng ảnh</button>
       </div>
     `;
@@ -12801,18 +13543,24 @@ const App = {
       this.resolvePdfSourceUrl(finishedExam.solution_pdf_url, `${finishedExam.id}_sol`).catch(() => {});
     }
 
-    this.state.activeExam = null;
-    this.render();
+    // Phiên có thể đã hết hạn giữa giờ thi: vẫn cho em xem điểm, đóng bảng điểm rồi mới về màn hình đăng nhập
+    this._holdExpiry = true;
+    try {
+      this.state.activeExam = null;
+      this.render();
 
-    if (typeof confetti === 'function' && (result.percentage ?? 0) >= 65) {
-      confetti({
-        particleCount: 120,
-        spread: 70,
-        origin: { y: 0.6 }
-      });
+      if (typeof confetti === 'function' && (result.percentage ?? 0) >= 65) {
+        confetti({
+          particleCount: 120,
+          spread: 70,
+          origin: { y: 0.6 }
+        });
+      }
+
+      this.showScoreModal(submission, gainedPoints, updatedRewardStats.availablePoints);
+    } finally {
+      this._holdExpiry = false;
     }
-
-    this.showScoreModal(submission, gainedPoints, updatedRewardStats.availablePoints);
   },
 
   showScoreModal(sub, gainedPoints = 0, availablePoints = null) {
@@ -12833,7 +13581,7 @@ const App = {
           <p class="text-[11px] text-slate-500 mt-0.5">
             Giám sát phòng thi:
             <strong class="${(sub.tabSwitches || 0) > 0 || (sub.screenshotCount || 0) > 0 ? 'text-red-600' : 'text-emerald-600'}">
-              ${sub.tabSwitches || 0} lần vi phạm${(sub.screenshotCount || 0) > 0 ? ` (${sub.screenshotCount} lần chụp màn hình)` : ''}
+              ${this.escapeHtmlAttr(sub.tabSwitches || 0)} lần vi phạm${(sub.screenshotCount || 0) > 0 ? ` (${this.escapeHtmlAttr(sub.screenshotCount)} lần chụp màn hình)` : ''}
             </strong>
           </p>
         </div>
@@ -12880,10 +13628,10 @@ const App = {
         ` : ''}
 
         <div class="flex gap-2 pt-1">
-          <button onclick="document.getElementById('scoreModal').remove(); App.viewSubmissionDetail('${sub.id}');" class="flex-1 py-2.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs sm:text-[13px] shadow-md transition cursor-pointer">
+          <button onclick="document.getElementById('scoreModal').remove(); App.viewSubmissionDetail('${this.jsId(sub.id)}');" class="flex-1 py-2.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs sm:text-[13px] shadow-md transition cursor-pointer">
             Xem Lời Giải Chi Tiết
           </button>
-          <button onclick="document.getElementById('scoreModal').remove();" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-semibold text-xs sm:text-[13px] transition cursor-pointer shrink-0">
+          <button onclick="document.getElementById('scoreModal').remove(); App.leaveIfExpired();" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-semibold text-xs sm:text-[13px] transition cursor-pointer shrink-0">
             Đóng
           </button>
         </div>
@@ -12926,7 +13674,7 @@ const App = {
     const sub = this.state.submissions.find(s => s.id === this.state.currentDetailSubId);
     if (!sub) return;
     const exam = this.resolveSubmissionExamOrHw(sub);
-    const res = sub.scoreResult || GradingSystem.grade(sub.answers || {}, exam);
+    const res = GradingSystem.grade(sub.answers || {}, exam);
     const isStudent = this.state.currentUser && this.state.currentUser.role === 'student';
     const canViewAnswers = !isStudent || (exam.allow_view_answers !== false && (this.state.settings && this.state.settings.allowStudentViewAnswers !== false));
 
@@ -13006,7 +13754,7 @@ const App = {
           <div class="grid grid-cols-3 sm:grid-cols-6 md:grid-cols-9 lg:grid-cols-12 gap-1.5 font-mono">
             ${p1Items.map(q => {
               const det = res.part1.details[q.id] || {};
-              const userChoice = det.userAnswer || '';
+              const userChoice = this.escapeHtmlAttr(det.userAnswer || '');
               const isCorrect = Boolean(det.isCorrect);
               const pts = +(det.scoreEarned || 0).toFixed(2);
               const cardCls = canViewAnswers
@@ -13101,7 +13849,7 @@ const App = {
           <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 font-mono">
             ${p3Items.map(q => {
               const det = res.part3.details[q.id] || {};
-              const userVal = this.formatShortAnsDisplay(det.userAnswer || '');
+              const userVal = this.escapeHtmlAttr(this.formatShortAnsDisplay(det.userAnswer || ''));
               const corrVal = this.formatShortAnsDisplay(q.correct_answer || '');
               const isMatch = Boolean(det.isCorrect);
               const pts = +(det.scoreEarned || 0).toFixed(2);
@@ -13151,7 +13899,7 @@ const App = {
             ${p4Items.map(q => {
               const rawEntry = (sub.answers && sub.answers.part4 && sub.answers.part4[q.id]) || {};
               const userTxt = typeof rawEntry === 'object' ? (rawEntry.text || '') : String(rawEntry || '');
-              const imgs = typeof rawEntry === 'object' && Array.isArray(rawEntry.images) ? rawEntry.images : [];
+              const imgs = this.onlySafeImages(rawEntry.images);
               const qMax = +GradingSystem.getQuestionMaxPoints(exam, 'part4', q).toFixed(2);
               const curManual = sub.answers && sub.answers.part4Scores && sub.answers.part4Scores[q.id];
               const hasGraded = GradingSystem.hasNum(curManual);
@@ -13161,7 +13909,7 @@ const App = {
                     <span>Câu ${q.id} (Tối đa ${qMax}đ):</span>
                     <span class="font-mono ${hasGraded ? 'text-purple-700' : 'text-amber-600'}">${hasGraded ? `+${+Number(curManual).toFixed(2)} / ${qMax}đ` : 'Chờ Giáo viên chấm'}</span>
                   </div>
-                  <div class="p-2.5 rounded-lg bg-white border border-slate-200 text-slate-700 whitespace-pre-wrap">${userTxt ? userTxt.replace(/</g, '&lt;') : '<span class="italic text-slate-400">Học sinh không nhập văn bản</span>'}</div>
+                  <div class="p-2.5 rounded-lg bg-white border border-slate-200 text-slate-700 whitespace-pre-wrap">${userTxt ? this.escapeHtmlAttr(userTxt) :'<span class="italic text-slate-400">Học sinh không nhập văn bản</span>'}</div>
                   ${imgs.length > 0 ? `
                     <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       ${imgs.map(src => `
@@ -13178,7 +13926,7 @@ const App = {
                     <div class="pt-2 border-t border-purple-200/70 flex flex-wrap items-center justify-between gap-2">
                       <div class="flex items-center gap-1.5">
                         <label class="font-bold text-purple-900">Chấm điểm:</label>
-                        <input type="number" step="0.05" min="0" max="${qMax}" id="manualP4Score_${q.id}" value="${hasGraded ? curManual : ''}" placeholder="0 - ${qMax}" class="w-24 px-2.5 py-1 rounded-lg border border-purple-300 bg-white font-mono font-bold text-purple-800 text-center">
+                        <input type="number" step="0.05" min="0" max="${qMax}" id="manualP4Score_${q.id}" value="${hasGraded ? Number(curManual) : ''}" placeholder="0 - ${qMax}" class="w-24 px-2.5 py-1 rounded-lg border border-purple-300 bg-white font-mono font-bold text-purple-800 text-center">
                         <span class="text-slate-500 font-mono">/ ${qMax}đ</span>
                       </div>
                       <div class="flex items-center gap-1">
@@ -13194,7 +13942,7 @@ const App = {
           </div>
           ${!isStudent ? `
             <div class="pt-1 flex justify-end">
-              <button type="button" onclick="App.saveManualPart4Grades('${sub.id}')" class="ui-btn bg-purple-600 hover:bg-purple-700 text-white px-4 shadow-sm">
+              <button type="button" onclick="App.saveManualPart4Grades('${this.jsId(sub.id)}')" class="ui-btn bg-purple-600 hover:bg-purple-700 text-white px-4 shadow-sm">
                 <i class="fa-solid fa-floppy-disk"></i><span>Lưu Điểm Tự Luận &amp; Cập Nhật Tổng Điểm</span>
               </button>
             </div>
@@ -13209,6 +13957,15 @@ const App = {
     const sub = this.state.submissions.find(s => s.id === subId);
     if (!sub) {
       this.state.activeSubmissionDetailId = null;
+      return;
+    }
+    // Đề đã xóa hoặc chưa giao cho em thì không có trong danh sách: giữ điểm đã lưu, không chấm lại theo đề khác.
+    if (!(sub.isHomework && sub.hwMode === 'photo') && !this.hasSubmissionExam(sub)) {
+      this.state.activeSubmissionDetailId = null;
+      this.state.currentDetailSubId = null;
+      if (opts.fromRender) this.render();
+      const kq = sub.scoreResult || {};
+      this.notify(`Đề của bài này không còn trong danh sách nên không mở được chi tiết.\nĐiểm đã lưu: ${kq.totalScore ?? '--'}/${kq.maxTotal || 10}đ`, 'warning', 'Không tìm thấy đề');
       return;
     }
     const entering = this.state.activeSubmissionDetailId !== subId;
@@ -13265,7 +14022,7 @@ const App = {
                 <span class="hidden sm:inline">Trang chủ</span>
               </button>
               <div class="h-5 w-px bg-slate-200 shrink-0"></div>
-              <span class="text-xs sm:text-sm font-bold text-slate-800 truncate">Chi tiết: ${sub.examTitle}</span>
+              <span class="text-xs sm:text-sm font-bold text-slate-800 truncate">Chi tiết: ${this.escapeHtmlAttr(sub.examTitle)}</span>
             </div>
 
             <div class="flex items-center space-x-1.5 sm:space-x-2 shrink-0">
@@ -13275,7 +14032,7 @@ const App = {
               </button>
 
               ${solPdfUrl ? `
-                <button type="button" onclick="App.toggleSolutionPdfInDetail('${subId}')" class="px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center cursor-pointer shadow-xs whitespace-nowrap ${this.state.hideSolutionPdfInDetail ? 'bg-indigo-600 text-white hover:bg-indigo-700' : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200'}" title="Ẩn hoặc hiện file PDF lời giải chi tiết">
+                <button type="button" onclick="App.toggleSolutionPdfInDetail('${this.jsId(subId)}')" class="px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center cursor-pointer shadow-xs whitespace-nowrap ${this.state.hideSolutionPdfInDetail ? 'bg-indigo-600 text-white hover:bg-indigo-700' : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200'}" title="Ẩn hoặc hiện file PDF lời giải chi tiết">
                   <i class="fa-solid ${this.state.hideSolutionPdfInDetail ? 'fa-file-pdf' : 'fa-eye-slash'} mr-1"></i>
                   <span class="sm:hidden">${this.state.hideSolutionPdfInDetail ? 'Hiện PDF' : 'Ẩn PDF'}</span>
                   <span class="hidden sm:inline">${this.state.hideSolutionPdfInDetail ? 'Hiện PDF Lời Giải' : 'Ẩn PDF Lời Giải'}</span>
@@ -13301,16 +14058,16 @@ const App = {
           <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
             <div>
               <span class="text-xs font-bold uppercase tracking-wider text-indigo-600">Chi Tiết Bài Làm &amp; Đáp Án</span>
-              <h2 class="text-lg sm:text-xl font-extrabold text-slate-900">${sub.examTitle}</h2>
+              <h2 class="text-lg sm:text-xl font-extrabold text-slate-900">${this.escapeHtmlAttr(sub.examTitle)}</h2>
               <div class="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
                 ${(() => {
                   const subStudent = (this.state.students || []).find(s => s && s.studentId === sub.studentId);
-                  const nick = subStudent && subStudent.nickname ? ` <span class="text-amber-700 font-semibold">(Biệt danh: ${subStudent.nickname})</span>` : '';
-                  return `<span>Học sinh: <strong>${sub.studentName}</strong> (${sub.studentId})${nick}</span>`;
+                  const nick = subStudent && subStudent.nickname ? ` <span class="text-amber-700 font-semibold">(Biệt danh: ${this.escapeHtmlAttr(subStudent.nickname)})</span>` : '';
+                  return `<span>Học sinh: <strong>${this.escapeHtmlAttr(sub.studentName)}</strong> (${this.escapeHtmlAttr(sub.studentId)})${nick}</span>`;
                 })()}
-                <span>• <strong class="text-indigo-600">Lần thi: ${sub.attemptNumber || 1}</strong></span>
+                <span>• <strong class="text-indigo-600">Lần thi: ${this.escapeHtmlAttr(sub.attemptNumber || 1)}</strong></span>
                 <span>• Nộp lúc: ${new Date(sub.submittedAt).toLocaleString('vi-VN')}</span>
-                <span>• Giám sát phòng thi: <strong class="${(sub.tabSwitches || 0) > 0 || (sub.screenshotCount || 0) > 0 ? 'text-red-600 font-bold' : 'text-emerald-600 font-bold'}">${sub.tabSwitches || 0} lần${(sub.screenshotCount || 0) > 0 ? ` (${sub.screenshotCount} lần chụp MH)` : ''}</strong></span>
+                <span>• Giám sát phòng thi: <strong class="${(sub.tabSwitches || 0) > 0 || (sub.screenshotCount || 0) > 0 ? 'text-red-600 font-bold' : 'text-emerald-600 font-bold'}">${this.escapeHtmlAttr(sub.tabSwitches || 0)} lần${(sub.screenshotCount || 0) > 0 ? ` (${this.escapeHtmlAttr(sub.screenshotCount)} lần chụp MH)` : ''}</strong></span>
               </div>
             </div>
             <div class="text-left sm:text-right bg-indigo-50 border border-indigo-100 px-4 py-3 rounded-xl shrink-0 w-full sm:w-auto flex sm:block items-center justify-between gap-2">
@@ -13513,11 +14270,11 @@ const App = {
     }
     return rows.map(({ student, stats }) => `
       <tr class="hover:bg-slate-50/80">
-        <td class="px-4 py-3 font-mono font-bold text-indigo-700 whitespace-nowrap">${student.studentId}</td>
+        <td class="px-4 py-3 font-mono font-bold text-indigo-700 whitespace-nowrap">${this.escapeHtmlAttr(student.studentId)}</td>
         <td class="px-4 py-3 font-bold text-slate-800 whitespace-nowrap">
-          ${student.fullName}
-          ${student.nickname ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200 ml-1" title="Biệt danh: ${student.nickname}"><i class="fa-solid fa-tag text-[9px] mr-1 text-amber-500"></i>${student.nickname}</span>` : ''}
-          <span class="text-slate-400 font-normal ml-1">(K${this.getStudentGrade(student)} • ${student.className || '12'})</span>
+          ${this.escapeHtmlAttr(student.fullName)}
+          ${student.nickname ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200 ml-1" title="Biệt danh: ${this.escapeHtmlAttr(student.nickname)}"><i class="fa-solid fa-tag text-[9px] mr-1 text-amber-500"></i>${this.escapeHtmlAttr(student.nickname)}</span>` : ''}
+          <span class="text-slate-400 font-normal ml-1">(K${this.getStudentGrade(student)} • ${this.escapeHtmlAttr(student.className || '12')})</span>
         </td>
         <td class="px-3 py-3 text-center font-mono font-semibold text-slate-700 whitespace-nowrap">
           <span class="inline-flex items-center gap-1"><span>${stats.earnedPoints}</span><i class="fa-solid fa-star text-[10px] text-amber-500"></i></span>
@@ -13536,7 +14293,7 @@ const App = {
           <div class="inline-flex items-center justify-end gap-1.5">
             <input
               type="number"
-              id="bonusAmt_${student.studentId}"
+              id="bonusAmt_${this.escapeHtmlAttr(student.studentId)}"
               min="1"
               max="1000"
               step="5"
@@ -13544,10 +14301,10 @@ const App = {
               aria-label="Số điểm cộng trừ cho ${this.escapeHtmlAttr(student.fullName)}"
               class="w-14 h-8 px-1.5 rounded-lg border border-slate-300 bg-white text-center font-mono font-bold text-xs text-slate-800 outline-none focus:border-indigo-600"
             >
-            <button type="button" onclick="App.applyCustomStudentBonus('${student.studentId}', 1)" class="h-8 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center gap-1 cursor-pointer shadow-2xs" title="Cộng điểm thưởng theo ô nhập">
+            <button type="button" onclick="App.applyCustomStudentBonus('${this.jsId(student.studentId)}', 1)" class="h-8 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center gap-1 cursor-pointer shadow-2xs" title="Cộng điểm thưởng theo ô nhập">
               <i class="fa-solid fa-plus text-[10px]"></i><span>Cộng</span>
             </button>
-            <button type="button" onclick="App.applyCustomStudentBonus('${student.studentId}', -1)" class="h-8 px-2.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs inline-flex items-center gap-1 cursor-pointer" title="Trừ điểm thưởng theo ô nhập">
+            <button type="button" onclick="App.applyCustomStudentBonus('${this.jsId(student.studentId)}', -1)" class="h-8 px-2.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs inline-flex items-center gap-1 cursor-pointer" title="Trừ điểm thưởng theo ô nhập">
               <i class="fa-solid fa-minus text-[10px]"></i><span>Trừ</span>
             </button>
           </div>
@@ -13606,23 +14363,23 @@ const App = {
                   <div class="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white">
                     <div class="min-w-0 space-y-0.5">
                       <div class="flex flex-wrap items-center gap-1.5">
-                        <span class="font-extrabold text-xs sm:text-sm text-slate-900">${r.studentName}</span>
-                        ${r.nickname ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200" title="Biệt danh: ${r.nickname}"><i class="fa-solid fa-tag text-[9px] mr-1 text-amber-500"></i>${r.nickname}</span>` : ''}
-                        <span class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-mono text-[11px] font-bold">${r.studentId} • K${r.grade} (${r.className})</span>
+                        <span class="font-extrabold text-xs sm:text-sm text-slate-900">${this.escapeHtmlAttr(r.studentName)}</span>
+                        ${r.nickname ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200" title="Biệt danh: ${this.escapeHtmlAttr(r.nickname)}"><i class="fa-solid fa-tag text-[9px] mr-1 text-amber-500"></i>${this.escapeHtmlAttr(r.nickname)}</span>` : ''}
+                        <span class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-mono text-[11px] font-bold">${this.escapeHtmlAttr(r.studentId)} • K${r.grade} (${this.escapeHtmlAttr(r.className)})</span>
                         <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-mono text-[11px] font-extrabold">
-                          <span>-${r.cost}</span>
+                          <span>-${this.escapeHtmlAttr(r.cost)}</span>
                           <i class="fa-solid fa-star text-[9px] text-amber-600"></i>
                         </span>
                       </div>
-                      <div class="text-xs font-bold text-indigo-700">${r.rewardTitle}</div>
+                      <div class="text-xs font-bold text-indigo-700">${this.escapeHtmlAttr(r.rewardTitle)}</div>
                       <div class="text-[11px] text-slate-400">${new Date(r.createdAt).toLocaleString('vi-VN')}</div>
                     </div>
                     <div class="flex flex-wrap items-center gap-2 shrink-0">
                       ${r.status === 'pending' ? `
-                        <button type="button" onclick="App.fulfillRewardRedemption('${r.studentId}', '${r.id}')" class="ui-btn bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs">
+                        <button type="button" onclick="App.fulfillRewardRedemption('${this.jsId(r.studentId)}', '${this.jsId(r.id)}')" class="ui-btn bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs">
                           <i class="fa-solid fa-check shrink-0"></i><span>Đã Trao Thưởng</span>
                         </button>
-                        <button type="button" onclick="App.rejectRewardRedemption('${r.studentId}', '${r.id}')" class="ui-btn bg-slate-100 hover:bg-red-50 text-slate-700 hover:text-red-600 border border-slate-200">
+                        <button type="button" onclick="App.rejectRewardRedemption('${this.jsId(r.studentId)}', '${this.jsId(r.id)}')" class="ui-btn bg-slate-100 hover:bg-red-50 text-slate-700 hover:text-red-600 border border-slate-200">
                           <i class="fa-solid fa-rotate-left shrink-0"></i><span>Hoàn Điểm</span>
                         </button>
                       ` : r.status === 'fulfilled' ? `
@@ -13886,17 +14643,17 @@ const App = {
                 return `
                   <tr class="hover:bg-slate-50/80 transition">
                     <td class="px-4 py-3.5 text-center text-xs text-slate-400 font-semibold">${stt + 1}</td>
-                    <td class="px-4 py-3.5 font-mono font-bold text-indigo-700 text-xs">${s.studentId}</td>
+                    <td class="px-4 py-3.5 font-mono font-bold text-indigo-700 text-xs">${this.escapeHtmlAttr(s.studentId)}</td>
                     <td class="px-5 py-3.5 font-bold text-slate-800 text-sm whitespace-nowrap">
-                      <button onclick="App.showStudentDetailModal('${s.studentId}')" class="hover:text-indigo-600 text-left transition inline-flex items-center space-x-1.5 font-bold cursor-pointer" title="Bấm để xem chi tiết học sinh">
-                        <span>${s.fullName}</span>
-                        ${s.nickname ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200" title="Biệt danh: ${s.nickname}"><i class="fa-solid fa-tag text-[9px] mr-1 text-amber-500"></i>${s.nickname}</span>` : ''}
+                      <button onclick="App.showStudentDetailModal('${this.jsId(s.studentId)}')" class="hover:text-indigo-600 text-left transition inline-flex items-center space-x-1.5 font-bold cursor-pointer" title="Bấm để xem chi tiết học sinh">
+                        <span>${this.escapeHtmlAttr(s.fullName)}</span>
+                        ${s.nickname ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200" title="Biệt danh: ${this.escapeHtmlAttr(s.nickname)}"><i class="fa-solid fa-tag text-[9px] mr-1 text-amber-500"></i>${this.escapeHtmlAttr(s.nickname)}</span>` : ''}
                         <i class="fa-solid fa-chart-line text-[10px] text-indigo-400"></i>
                       </button>
                     </td>
                     <td class="px-4 py-3.5 text-center whitespace-nowrap">
                       <span class="px-2 py-0.5 rounded-md text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-100">K${this.getStudentGrade(s)}</span>
-                      <span class="px-2 py-0.5 rounded-md text-xs font-bold bg-slate-100 text-slate-600 ml-1">${s.className || '12'}</span>
+                      <span class="px-2 py-0.5 rounded-md text-xs font-bold bg-slate-100 text-slate-600 ml-1">${this.escapeHtmlAttr(s.className || '12')}</span>
                     </td>
                     ${examScores.map(es => {
                       if (!es.hasSub) {
@@ -13915,7 +14672,7 @@ const App = {
 
                       return `
                         <td class="px-4 py-3.5 text-center">
-                          <button onclick="App.viewSubmissionDetail('${es.subId}')"
+                          <button onclick="App.viewSubmissionDetail('${this.jsId(es.subId)}')"
                             class="px-2.5 py-1 rounded-lg border font-mono font-extrabold text-xs ${colorClass} hover:scale-105 transition"
                             title="Bấm để xem bài làm chi tiết (Nộp: ${new Date(es.subDate).toLocaleDateString('vi-VN')})">
                             ${sc.toFixed(2)}
@@ -13987,28 +14744,28 @@ const App = {
               </tr>
             ` : logSubs.map(sub => `
               <tr class="hover:bg-slate-50/80 transition">
-                <td class="px-5 py-4 font-mono font-bold text-indigo-700">${sub.studentId}</td>
+                <td class="px-5 py-4 font-mono font-bold text-indigo-700">${this.escapeHtmlAttr(sub.studentId)}</td>
                 <td class="px-5 py-4 font-bold text-slate-800">
-                  <button onclick="App.showStudentDetailModal('${sub.studentId}')" class="hover:text-indigo-600 text-left transition font-bold cursor-pointer inline-flex items-center gap-1.5">
-                    <span>${sub.studentName}</span>
+                  <button onclick="App.showStudentDetailModal('${this.jsId(sub.studentId)}')" class="hover:text-indigo-600 text-left transition font-bold cursor-pointer inline-flex items-center gap-1.5">
+                    <span>${this.escapeHtmlAttr(sub.studentName)}</span>
                     ${(() => {
                       const st = (this.state.students || []).find(s => s && s.studentId === sub.studentId);
-                      return st && st.nickname ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200" title="Biệt danh: ${st.nickname}"><i class="fa-solid fa-tag text-[9px] mr-1 text-amber-500"></i>${st.nickname}</span>` : '';
+                      return st && st.nickname ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200" title="Biệt danh: ${this.escapeHtmlAttr(st.nickname)}"><i class="fa-solid fa-tag text-[9px] mr-1 text-amber-500"></i>${this.escapeHtmlAttr(st.nickname)}</span>` : '';
                     })()}
                   </button>
                 </td>
                 <td class="px-5 py-4 text-xs text-slate-600 truncate max-w-xs">
                   ${this.isHomeworkSubmission(sub) ? '<span class="px-1.5 py-0.5 mr-1 rounded bg-[#650f12] text-white text-[10px] font-bold">BTVN</span>' : ''}
-                  <span>${sub.examTitle}</span>
+                  <span>${this.escapeHtmlAttr(sub.examTitle)}</span>
                 </td>
-                <td class="px-3 py-4 text-center font-bold text-xs text-indigo-700">Lần ${sub.attemptNumber || 1}</td>
+                <td class="px-3 py-4 text-center font-bold text-xs text-indigo-700">Lần ${this.escapeHtmlAttr(sub.attemptNumber || 1)}</td>
                 <td class="px-3 py-4 text-center">
                   ${this.isHomeworkSubmission(sub) ? (sub.isLate
                     ? '<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200">Nộp muộn</span>'
                     : '<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">Đúng hạn</span>'
                   ) : ((sub.tabSwitches || 0) > 0 || (sub.screenshotCount || 0) > 0 ? `
                     <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-red-100 text-red-700 border border-red-200" title="Đã ghi nhận rời màn hình hoặc chụp màn hình">
-                      <i class="fa-solid ${(sub.screenshotCount || 0) > 0 ? 'fa-camera' : 'fa-triangle-exclamation'} mr-1"></i>${sub.tabSwitches || sub.screenshotCount} lần${(sub.screenshotCount || 0) > 0 ? ` (${sub.screenshotCount} chụp)` : ''}
+                      <i class="fa-solid ${(sub.screenshotCount || 0) > 0 ? 'fa-camera' : 'fa-triangle-exclamation'} mr-1"></i>${this.escapeHtmlAttr(sub.tabSwitches || sub.screenshotCount)} lần${(sub.screenshotCount || 0) > 0 ? ` (${this.escapeHtmlAttr(sub.screenshotCount)} chụp)` : ''}
                     </span>
                   ` : `
                     <span class="text-emerald-600 text-xs font-medium inline-flex items-center gap-1">
@@ -14016,23 +14773,23 @@ const App = {
                     </span>
                   `)}
                 </td>
-                <td class="px-4 py-4 text-center font-mono text-xs font-semibold">${sub.scoreResult.part1.score}đ</td>
-                <td class="px-4 py-4 text-center font-mono text-xs font-semibold">${sub.scoreResult.part2.score}đ</td>
-                <td class="px-4 py-4 text-center font-mono text-xs font-semibold">${sub.scoreResult.part3.score}đ</td>
+                <td class="px-4 py-4 text-center font-mono text-xs font-semibold">${this.escapeHtmlAttr(sub.scoreResult.part1.score)}đ</td>
+                <td class="px-4 py-4 text-center font-mono text-xs font-semibold">${this.escapeHtmlAttr(sub.scoreResult.part2.score)}đ</td>
+                <td class="px-4 py-4 text-center font-mono text-xs font-semibold">${this.escapeHtmlAttr(sub.scoreResult.part3.score)}đ</td>
                 <td class="px-4 py-4 text-center font-mono text-xs font-semibold">
                   ${sub.scoreResult.part4 && sub.scoreResult.part4.totalQuestions > 0
                     ? (sub.scoreResult.part4.pendingManual
                       ? '<span class="px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-sans font-bold">Chờ chấm</span>'
-                      : `${sub.scoreResult.part4.score}đ`)
+                      : `${this.escapeHtmlAttr(sub.scoreResult.part4.score)}đ`)
                     : '<span class="text-slate-300">—</span>'}
                 </td>
                 <td class="px-4 py-4 text-center">
                   ${sub.pendingManualGrade
                     ? '<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200">Chờ chấm</span>'
-                    : `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-extrabold ${sub.scoreResult.totalScore >= 8 ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'}">${sub.scoreResult.totalScore}đ</span>`}
+                    : `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-extrabold ${sub.scoreResult.totalScore >= 8 ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'}">${this.escapeHtmlAttr(sub.scoreResult.totalScore)}đ</span>`}
                 </td>
                 <td class="px-5 py-4 text-right">
-                  <button onclick="App.viewSubmissionDetail('${sub.id}')" class="px-3 py-1.5 ${(sub.pendingManualGrade || (sub.scoreResult.part4 && sub.scoreResult.part4.pendingManual)) ? 'bg-purple-600 hover:bg-purple-700 text-white' : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200'} rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer">
+                  <button onclick="App.viewSubmissionDetail('${this.jsId(sub.id)}')" class="px-3 py-1.5 ${(sub.pendingManualGrade || (sub.scoreResult.part4 && sub.scoreResult.part4.pendingManual)) ? 'bg-purple-600 hover:bg-purple-700 text-white' : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200'} rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer">
                     <i class="fa-solid ${(sub.pendingManualGrade || (sub.scoreResult.part4 && sub.scoreResult.part4.pendingManual)) ? 'fa-pen-nib' : 'fa-eye'}"></i><span>${(sub.pendingManualGrade || (sub.scoreResult.part4 && sub.scoreResult.part4.pendingManual)) ? (sub.isHomework ? 'Chấm BTVN' : 'Chấm TL') : 'Chi tiết'}</span>
                   </button>
                 </td>
@@ -14128,7 +14885,7 @@ const App = {
 
               <button type="button" id="adminProfileHeaderBtn" onclick="App.showAdminProfileModal()" class="ui-btn-icon lg:w-auto lg:px-3 bg-white/10 hover:bg-white/20 text-[#fbf7ef] text-xs font-bold border border-white/15 lg:gap-1.5 shrink-0" title="Hồ sơ giáo viên, đổi tên hiển thị & mật khẩu (${this.escapeHtmlAttr(u.fullName)})">
                 <i class="fa-solid fa-user-gear text-[#ffe27d]"></i>
-                <span class="hidden lg:inline max-w-[130px] truncate">${u.fullName}</span>
+                <span class="hidden lg:inline max-w-[130px] truncate">${this.escapeHtmlAttr(u.fullName)}</span>
               </button>
               <button type="button" onclick="App.logout()" class="ui-btn h-9 px-2.5 sm:px-3 bg-white/10 hover:bg-rose-600 text-[#ffd9d2] hover:text-white border border-white/15 text-xs font-bold shrink-0" title="Đăng xuất khỏi hệ thống">
                 <i class="fa-solid fa-right-from-bracket"></i>
@@ -14275,7 +15032,7 @@ const App = {
                   ${this.state.adminMainTab === 'readings' ? 'Thư viện Tài Liệu Tự Đọc tách riêng: nơi Giáo viên gửi thêm sổ tay công thức, tài liệu đọc thêm và bài giảng bổ sung cho học sinh.' : ''}
                   ${this.state.adminMainTab === 'chibank' ? 'Ngân hàng câu hỏi Chi-Bank (Toán 6 – 12): lọc cây chương trình, nhặt câu vào giỏ soạn đề, xem trước, xuất .tex hoặc đẩy trực tiếp thành Đề thi tương tác.' : ''}
                   ${this.state.adminMainTab === 'rewards' ? 'Duyệt trao phần thưởng, quản lý kho quà đổi điểm và cộng điểm khuyến khích cho học sinh.' : ''}
-                  ${this.state.adminMainTab === 'settings' ? 'Cập nhật hồ sơ & mật khẩu Giáo viên, khôi phục qua email, phân quyền xem điểm và quản trị dữ liệu.' : ''}
+                  ${this.state.adminMainTab === 'settings' ? 'Cập nhật hồ sơ & mật khẩu Giáo viên, phân quyền xem điểm và quản trị dữ liệu.' : ''}
                 </span>
               </div>
               <div class="text-[11px] text-slate-400 hidden lg:block">
@@ -14312,6 +15069,9 @@ const App = {
                 </button>
                 <button type="button" id="openBulkGradeModalBtn" onclick="App.showBulkGradeModal()" class="ui-btn bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 shadow-2xs">
                   <i class="fa-solid fa-layer-group shrink-0"></i><span>Xếp Khối HS</span>
+                </button>
+                <button type="button" id="openBulkPasswordBtn" onclick="App.openBulkPasswordModal()" class="ui-btn bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 shadow-2xs">
+                  <i class="fa-solid fa-key shrink-0"></i><span>Cấp mật khẩu hàng loạt</span>
                 </button>
                 <button type="button" onclick="App.showAddStudentModal()" class="ui-btn bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm">
                   <i class="fa-solid fa-user-plus shrink-0"></i><span>Thêm Học Sinh</span>
@@ -14388,7 +15148,7 @@ const App = {
                   <select onchange="App.onStudentFilterInput('class', this.value)" class="bg-transparent font-bold text-slate-700 outline-none cursor-pointer">
                     <option value="ALL" ${(!this.state.studentClassFilter || this.state.studentClassFilter === 'ALL') ? 'selected' : ''}>Tất cả các lớp</option>
                     ${allClasses.map(c => `
-                      <option value="${this.escapeHtmlAttr(c)}" ${this.isSameClassName(this.state.studentClassFilter, c) ? 'selected' : ''}>Lớp ${c}</option>
+                      <option value="${this.escapeHtmlAttr(c)}" ${this.isSameClassName(this.state.studentClassFilter, c) ? 'selected' : ''}>Lớp ${this.escapeHtmlAttr(c)}</option>
                     `).join('')}
                   </select>
                 </div>
@@ -14531,7 +15291,7 @@ const App = {
                   <select onchange="App.onHwFilterInput('class', this.value)" class="bg-transparent font-bold text-slate-700 outline-none cursor-pointer">
                     <option value="ALL" ${(!this.state.hwClassFilter || this.state.hwClassFilter === 'ALL') ? 'selected' : ''}>Tất cả nhóm lớp</option>
                     ${allClasses.map(c => `
-                      <option value="${this.escapeHtmlAttr(c)}" ${this.isSameClassName(this.state.hwClassFilter, c) ? 'selected' : ''}>Lớp ${c}</option>
+                      <option value="${this.escapeHtmlAttr(c)}" ${this.isSameClassName(this.state.hwClassFilter, c) ? 'selected' : ''}>Lớp ${this.escapeHtmlAttr(c)}</option>
                     `).join('')}
                   </select>
                 </div>
@@ -14570,7 +15330,7 @@ const App = {
                   <i class="fa-solid fa-sliders text-indigo-600 mr-2"></i>
                   Cài Đặt &amp; Bảo Mật Hệ Thống
                 </h3>
-                <p class="text-xs text-slate-500 mt-0.5">Quản lý tài khoản Giáo viên (tên hiển thị, mật khẩu, email khôi phục), quyền xem điểm học sinh và dữ liệu</p>
+                <p class="text-xs text-slate-500 mt-0.5">Quản lý tài khoản Giáo viên (tên hiển thị, mật khẩu), quyền xem điểm học sinh và dữ liệu</p>
               </div>
               <div class="flex items-center space-x-2 text-xs text-indigo-700 font-semibold bg-indigo-50 px-3 py-1.5 rounded-xl border border-indigo-100">
                 <i class="fa-solid fa-shield-halved text-indigo-600"></i>
@@ -14580,7 +15340,7 @@ const App = {
 
             <div class="p-5 sm:p-6 space-y-6">
 
-            <!-- Khối Tài Khoản Giáo Viên: Đổi Tên, Đổi Mật Khẩu & Gửi Link Đặt Lại Về Email -->
+            <!-- Khối Tài Khoản Giáo Viên: Đổi Tên & Đổi Mật Khẩu -->
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 pb-6 border-b border-slate-200">
               <!-- Card A: Đổi Tên Hiển Thị & Tài Khoản Đăng Nhập -->
               <form onsubmit="event.preventDefault(); App.handleAdminProfileSave();" class="p-5 rounded-2xl border border-slate-200 bg-slate-50/50 flex flex-col justify-between space-y-4">
@@ -14592,7 +15352,7 @@ const App = {
                       </div>
                       <div>
                         <h4 class="text-sm font-extrabold text-slate-900">Hồ Sơ Giáo Viên &amp; Tên Hiển Thị</h4>
-                        <p class="text-[11px] text-slate-500">Cập nhật họ tên hiển thị trên cổng và tên tài khoản đăng nhập</p>
+                        <p class="text-[11px] text-slate-500">Cập nhật họ tên hiển thị trên cổng</p>
                       </div>
                     </div>
                   </div>
@@ -14603,18 +15363,12 @@ const App = {
                       <input type="text" id="inlineAdminFullName" required value="${(this.state.admin && this.state.admin.fullName) || u.fullName}" placeholder="VD: Thầy Huỳnh Thanh Chí" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-800 focus:border-indigo-600 outline-none">
                     </div>
                     <div>
-                      <label class="block text-xs font-bold text-slate-700 mb-1">Tên đăng nhập (Username — IN HOA) *</label>
-                      <input type="text" id="inlineAdminUsername" required value="${String((this.state.admin && this.state.admin.username) || 'ADMIN').toUpperCase()}" placeholder="ADMIN" autocapitalize="characters" spellcheck="false" oninput="App.forceUppercaseInput(this)" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono font-bold text-indigo-700 focus:border-indigo-600 outline-none input-uppercase">
+                      <label class="block text-xs font-bold text-slate-700 mb-1">Tên đăng nhập</label>
+                      <input type="text" id="inlineAdminUsername" readonly value="${String((this.state.admin && this.state.admin.username) || u.username || '').toUpperCase()}" class="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-100 text-xs font-mono font-bold text-slate-600 outline-none">
                     </div>
                   </div>
 
-                  <div class="p-3 rounded-xl bg-white border border-slate-200 flex items-center justify-between gap-2 text-xs">
-                    <div class="flex items-center space-x-2 text-slate-600 min-w-0">
-                      <i class="fa-solid fa-envelope-circle-check text-emerald-600"></i>
-                      <span class="truncate">Email nhận link khôi phục mật khẩu: <strong class="font-mono text-slate-900">${this.ADMIN_RECOVERY_EMAIL}</strong></span>
-                    </div>
-                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">Cố định</span>
-                  </div>
+                  <p class="text-[11px] text-slate-500"><i class="fa-solid fa-circle-info mr-1 text-indigo-400"></i>Mật khẩu gắn với tên đăng nhập nên tên này không đổi được. Muốn dùng tên khác, hãy thêm một tài khoản quản trị mới ở bên dưới.</p>
                 </div>
 
                 <div class="pt-1 flex justify-end">
@@ -14624,7 +15378,7 @@ const App = {
                 </div>
               </form>
 
-              <!-- Card B: Đổi Mật Khẩu & Đặt Lại Mật Khẩu Qua Email -->
+              <!-- Card B: Đổi Mật Khẩu -->
               <form onsubmit="event.preventDefault(); App.handleAdminPasswordSave();" class="p-5 rounded-2xl border border-slate-200 bg-slate-50/50 flex flex-col justify-between space-y-4">
                 <div class="space-y-3.5">
                   <div class="flex items-center justify-between gap-2">
@@ -14633,32 +15387,32 @@ const App = {
                         <i class="fa-solid fa-key text-sm"></i>
                       </div>
                       <div>
-                        <h4 class="text-sm font-extrabold text-slate-900">Đổi Mật Khẩu &amp; Khôi Phục Qua Email</h4>
-                        <p class="text-[11px] text-slate-500">Đổi mật khẩu trực tiếp hoặc gửi link đặt lại mật khẩu về email</p>
+                        <h4 class="text-sm font-extrabold text-slate-900">Đổi Mật Khẩu</h4>
+                        <p class="text-[11px] text-slate-500">Đổi xong, các máy khác đang dùng tài khoản này phải đăng nhập lại</p>
                       </div>
                     </div>
                   </div>
 
                   <div>
                     <label class="block text-xs font-bold text-slate-700 mb-1">Mật khẩu hiện tại *</label>
-                    <input type="password" id="inlineAdminOldPass" required placeholder="Nhập mật khẩu đang sử dụng" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono focus:border-indigo-600 outline-none">
+                    <input type="password" id="inlineAdminOldPass" required autocomplete="current-password" placeholder="Nhập mật khẩu đang sử dụng" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono focus:border-indigo-600 outline-none">
                   </div>
 
                   <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label class="block text-xs font-bold text-slate-700 mb-1">Mật khẩu mới *</label>
-                      <input type="password" id="inlineAdminNewPass" required placeholder="Ít nhất 3 ký tự" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono focus:border-indigo-600 outline-none">
+                      <input type="password" id="inlineAdminNewPass" required autocomplete="new-password" placeholder="Ít nhất 8 ký tự" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono focus:border-indigo-600 outline-none">
                     </div>
                     <div>
                       <label class="block text-xs font-bold text-slate-700 mb-1">Xác nhận mật khẩu mới *</label>
-                      <input type="password" id="inlineAdminConfirmPass" required placeholder="Nhập lại mật khẩu mới" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono focus:border-indigo-600 outline-none">
+                      <input type="password" id="inlineAdminConfirmPass" required autocomplete="new-password" placeholder="Nhập lại mật khẩu mới" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono focus:border-indigo-600 outline-none">
                     </div>
                   </div>
                 </div>
 
                 <div class="pt-1 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-2">
-                  <button type="button" onclick="App.requestAdminPasswordReset()" class="w-full sm:w-auto px-3.5 py-2 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold transition inline-flex items-center justify-center gap-1.5 cursor-pointer text-center break-words">
-                    <i class="fa-solid fa-paper-plane shrink-0"></i><span>Gửi link đặt lại về ${this.ADMIN_RECOVERY_EMAIL}</span>
+                  <button type="button" onclick="App.showForgotPasswordHelp('admin')" class="w-full sm:w-auto px-3.5 py-2 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold transition inline-flex items-center justify-center gap-1.5 cursor-pointer text-center break-words">
+                    <i class="fa-solid fa-circle-question shrink-0"></i><span>Quên mật khẩu?</span>
                   </button>
                   <button type="submit" class="w-full sm:w-auto px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-xs transition inline-flex items-center justify-center gap-1.5 cursor-pointer">
                     <i class="fa-solid fa-shield-halved shrink-0"></i><span>Cập Nhật Mật Khẩu</span>
@@ -14696,7 +15450,7 @@ const App = {
                           </div>
                           <div class="min-w-0">
                             <div class="flex items-center gap-1.5 flex-wrap">
-                              <h5 class="text-xs font-bold text-slate-900 truncate" title="${acc.fullName || acc.username}">${acc.fullName || acc.username}</h5>
+                              <h5 class="text-xs font-bold text-slate-900 truncate" title="${this.escapeHtmlAttr(acc.fullName || acc.username)}">${this.escapeHtmlAttr(acc.fullName || acc.username)}</h5>
                               ${isCurrent ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-indigo-600 text-white">Bạn</span>' : ''}
                             </div>
                             <div class="text-[11px] font-mono text-indigo-700 font-bold">${acc.username}</div>
@@ -14710,6 +15464,7 @@ const App = {
                       <div class="text-[11px] text-slate-500 truncate" title="${acc.email || this.ADMIN_RECOVERY_EMAIL}">
                         <i class="fa-regular fa-envelope text-slate-400 mr-1"></i>${acc.email || this.ADMIN_RECOVERY_EMAIL}
                       </div>
+                      <div>${this.renderAccountStatusBadge('admin', acc.username)}</div>
 
                       <div class="pt-2 border-t border-slate-200/70 flex items-center justify-between gap-2">
                         <button type="button" onclick="App.showChangeAdminPassModal('${acc.username}')" class="px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-50 text-indigo-700 border border-slate-200 text-xs font-bold transition cursor-pointer flex items-center gap-1">
@@ -15005,7 +15760,7 @@ const App = {
                   <select id="adminClassFilterSelect" onchange="App.filterAdminGradebook(this.value)" class="bg-transparent font-bold text-slate-700 outline-none cursor-pointer py-0.5 pl-1 w-full min-w-0">
                     <option value="ALL" ${this.state.adminClassFilter === 'ALL' ? 'selected' : ''}>Tất cả các lớp</option>
                     ${allClasses.map(c => `
-                      <option value="${this.escapeHtmlAttr(c)}" ${this.isSameClassName(this.state.adminClassFilter, c) ? 'selected' : ''}>Lớp ${c}</option>
+                      <option value="${this.escapeHtmlAttr(c)}" ${this.isSameClassName(this.state.adminClassFilter, c) ? 'selected' : ''}>Lớp ${this.escapeHtmlAttr(c)}</option>
                     `).join('')}
                   </select>
                 </div>
@@ -15147,8 +15902,8 @@ const App = {
     if (!this.isServerSyncEnabled() || !dataObj) {
       throw new Error('Server sync unavailable');
     }
-    const safeKey = String(storageKey || 'exam').replace(/[^a-zA-Z0-9_-]/g, '_');
-    const objName = `${safeKey}_questions_${Date.now()}.json`;
+    const objName = this.makeServerFileName(`${storageKey || 'exam'}_questions`, 'json');
+    await this.requestUploadTicket(objName);
     const endpoint = `${this.SUPABASE_URL}/storage/v1/object/${this.SUPABASE_BUCKET}/${objName}`;
     const headers = this.getSupabaseHeaders({
       'Content-Type': 'application/json',
@@ -16008,7 +16763,7 @@ const App = {
                   <label class="inline-flex items-center justify-between gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-teal-200 cursor-pointer hover:bg-teal-50 font-bold text-slate-700">
                     <span class="inline-flex items-center gap-1.5 truncate">
                       <input type="checkbox" name="accessClassCheck" value="${this.escapeHtmlAttr(cg.name)}" ${checked ? 'checked' : ''} class="rounded text-teal-600">
-                      <span class="truncate">${cg.name}</span>
+                      <span class="truncate">${this.escapeHtmlAttr(cg.name)}</span>
                     </span>
                     <span class="text-[10px] font-mono text-slate-400 shrink-0">${cg.studentCount} HS</span>
                   </label>
@@ -16051,15 +16806,15 @@ const App = {
               ${this.state.students.map(st => {
                 const stGrade = this.getStudentGrade(st);
                 return `
-                <label class="access-student-row flex items-center justify-between px-3 py-2 hover:bg-indigo-50/40 cursor-pointer" data-search="${(st.fullName + ' ' + st.studentId + ' khối ' + stGrade + ' k' + stGrade + ' ' + (st.className || '')).toLowerCase()}">
+                <label class="access-student-row flex items-center justify-between px-3 py-2 hover:bg-indigo-50/40 cursor-pointer" data-search="${this.escapeHtmlAttr((st.fullName + ' ' + st.studentId + ' khối ' + stGrade + ' k' + stGrade + ' ' + (st.className || '')).toLowerCase())}">
                   <div class="flex items-center gap-2.5 min-w-0">
-                    <input type="checkbox" name="accessStudentCheck" value="${st.studentId}" onchange="App.updateAccessSelectedCounter()" ${selectedStudents.has(st.studentId) ? 'checked' : ''} class="rounded text-indigo-600">
+                    <input type="checkbox" name="accessStudentCheck" value="${this.escapeHtmlAttr(st.studentId)}" onchange="App.updateAccessSelectedCounter()" ${selectedStudents.has(st.studentId) ? 'checked' : ''} class="rounded text-indigo-600">
                     <div class="truncate">
-                      <span class="font-bold text-slate-800">${st.fullName}</span>
-                      <span class="text-[11px] font-mono text-indigo-600 ml-1.5">${st.studentId}</span>
+                      <span class="font-bold text-slate-800">${this.escapeHtmlAttr(st.fullName)}</span>
+                      <span class="text-[11px] font-mono text-indigo-600 ml-1.5">${this.escapeHtmlAttr(st.studentId)}</span>
                     </div>
                   </div>
-                  <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold text-[11px] shrink-0">Khối ${stGrade} • Lớp ${st.className || '12'}</span>
+                  <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold text-[11px] shrink-0">Khối ${stGrade} • Lớp ${this.escapeHtmlAttr(st.className || '12')}</span>
                 </label>
               `;
               }).join('')}
@@ -16251,37 +17006,38 @@ const App = {
                 <tr class="hover:bg-indigo-50/30 transition group">
                   <td class="px-3 py-3.5 text-center align-middle font-mono text-xs font-semibold text-slate-500 whitespace-nowrap">${idx + 1}</td>
                   <td class="px-3 py-3.5 text-center align-middle whitespace-nowrap">
-                    <button type="button" onclick="App.showStudentDetailModal('${st.studentId}')" class="inline-block font-mono font-bold text-indigo-700 bg-indigo-50/80 hover:bg-indigo-100 px-2.5 py-1 rounded-lg border border-indigo-100 text-xs transition cursor-pointer" title="Bấm để xem hồ sơ & mật khẩu học sinh">
-                      ${st.studentId}
+                    <button type="button" onclick="App.showStudentDetailModal('${this.jsId(st.studentId)}')" class="inline-block font-mono font-bold text-indigo-700 bg-indigo-50/80 hover:bg-indigo-100 px-2.5 py-1 rounded-lg border border-indigo-100 text-xs transition cursor-pointer" title="Bấm để xem hồ sơ học sinh">
+                      ${this.escapeHtmlAttr(st.studentId)}
                     </button>
                   </td>
                   <td class="px-5 py-3.5 text-left align-middle min-w-[240px]">
-                    <div onclick="App.showStudentDetailModal('${st.studentId}')" class="flex items-center space-x-3 cursor-pointer" title="Bấm để xem hồ sơ, mật khẩu & lịch sử thi">
+                    <div onclick="App.showStudentDetailModal('${this.jsId(st.studentId)}')" class="flex items-center space-x-3 cursor-pointer" title="Bấm để xem hồ sơ, tình trạng tài khoản & lịch sử thi">
                       <div class="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-indigo-500 text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs">
-                        ${initials}
+                        ${this.escapeHtmlAttr(initials)}
                       </div>
                       <div class="min-w-0">
                         <div class="font-bold text-slate-900 group-hover:text-indigo-600 flex items-center gap-1.5 transition text-left flex-wrap">
-                          <span>${st.fullName}</span>
-                          ${st.nickname ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200" title="Biệt danh / Tên khác của học sinh"><i class="fa-solid fa-tag text-[9px] mr-1 text-amber-500"></i>${st.nickname}</span>` : ''}
+                          <span>${this.escapeHtmlAttr(st.fullName)}</span>
+                          ${st.nickname ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200" title="Biệt danh / Tên khác của học sinh"><i class="fa-solid fa-tag text-[9px] mr-1 text-amber-500"></i>${this.escapeHtmlAttr(st.nickname)}</span>` : ''}
                           <i class="fa-solid fa-chart-line text-[10px] text-indigo-400 group-hover:text-indigo-600 transition"></i>
                         </div>
                         <div class="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-0.5">
-                          ${st.phone ? `<span class="flex items-center gap-1 text-slate-600"><i class="fa-solid fa-phone text-[10px] text-slate-400"></i>${st.phone}</span>` : ''}
-                          ${st.parentName ? `<span class="flex items-center gap-1 text-slate-500"><i class="fa-solid fa-user-group text-[10px] text-slate-400"></i>${st.parentName}</span>` : ''}
-                          ${st.notes ? `<span class="truncate max-w-[200px] text-slate-400 italic" title="${st.notes}">• ${st.notes}</span>` : ''}
+                          ${['none', 'weak'].includes(this.getAccountStatus('student', st.studentId).key) ? this.renderAccountStatusBadge('student', st.studentId) : ''}
+                          ${st.phone ? `<span class="flex items-center gap-1 text-slate-600"><i class="fa-solid fa-phone text-[10px] text-slate-400"></i>${this.escapeHtmlAttr(st.phone)}</span>` : ''}
+                          ${st.parentName ? `<span class="flex items-center gap-1 text-slate-500"><i class="fa-solid fa-user-group text-[10px] text-slate-400"></i>${this.escapeHtmlAttr(st.parentName)}</span>` : ''}
+                          ${st.notes ? `<span class="truncate max-w-[200px] text-slate-400 italic" title="${this.escapeHtmlAttr(st.notes)}">• ${this.escapeHtmlAttr(st.notes)}</span>` : ''}
                         </div>
                       </div>
                     </div>
                   </td>
                   <td class="px-3 py-3.5 text-center align-middle whitespace-nowrap">
-                    <select aria-label="Xếp khối học sinh ${st.fullName}" onchange="App.updateStudentGrade('${st.studentId}', this.value)" class="student-grade-select px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-50/80 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 outline-none cursor-pointer transition" title="Chọn để xếp khối nhanh cho học sinh">
+                    <select aria-label="Xếp khối học sinh ${this.escapeHtmlAttr(st.fullName)}" onchange="App.updateStudentGrade('${this.jsId(st.studentId)}', this.value)" class="student-grade-select px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-50/80 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 outline-none cursor-pointer transition" title="Chọn để xếp khối nhanh cho học sinh">
                       ${[6, 7, 8, 9, 10, 11, 12].map(g => `<option value="${g}" ${g === curGrade ? 'selected' : ''}>Khối ${g}</option>`).join('')}
                     </select>
                   </td>
                   <td class="px-3 py-3.5 text-center align-middle whitespace-nowrap">
                     <span class="inline-block px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200/60">
-                      ${st.className || '12A1'}
+                      ${this.escapeHtmlAttr(st.className || '12A1')}
                     </span>
                   </td>
                   <td class="px-4 py-3.5 text-center align-middle whitespace-nowrap">
@@ -16299,15 +17055,15 @@ const App = {
                   <td class="px-4 py-3.5 text-center align-middle whitespace-nowrap">
                     <div class="inline-flex items-center justify-center gap-1.5">
                       <!-- Nút SỬA THÔNG TIN -->
-                      <button onclick="App.showEditStudentModal('${st.studentId}')" class="h-8 px-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg text-xs font-bold transition inline-flex items-center gap-1.5 cursor-pointer border border-indigo-200/60 shadow-2xs" title="Chỉnh sửa tài khoản & mật khẩu học sinh">
+                      <button onclick="App.showEditStudentModal('${this.jsId(st.studentId)}')" class="h-8 px-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg text-xs font-bold transition inline-flex items-center gap-1.5 cursor-pointer border border-indigo-200/60 shadow-2xs" title="Chỉnh sửa hồ sơ & cấp mật khẩu mới cho học sinh">
                         <i class="fa-solid fa-user-pen"></i><span>Sửa</span>
                       </button>
                       <!-- Nút Khóa / Mở -->
-                      <button onclick="App.toggleStudentStatus('${st.studentId}')" class="w-8 h-8 inline-flex items-center justify-center text-xs ${isActive ? 'text-slate-500 hover:text-amber-700 hover:bg-amber-50' : 'text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50'} transition rounded-lg hover:bg-slate-100 cursor-pointer" title="${isActive ? 'Khóa tài khoản này' : 'Mở khóa tài khoản'}">
+                      <button onclick="App.toggleStudentStatus('${this.jsId(st.studentId)}')" class="w-8 h-8 inline-flex items-center justify-center text-xs ${isActive ? 'text-slate-500 hover:text-amber-700 hover:bg-amber-50' : 'text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50'} transition rounded-lg hover:bg-slate-100 cursor-pointer" title="${isActive ? 'Khóa tài khoản này' : 'Mở khóa tài khoản'}">
                         <i class="fa-solid ${isActive ? 'fa-lock' : 'fa-lock-open'}"></i>
                       </button>
                       <!-- Nút Xóa -->
-                      <button onclick="App.deleteStudent('${st.studentId}')" class="w-8 h-8 inline-flex items-center justify-center text-xs text-red-500 hover:text-red-700 transition rounded-lg hover:bg-red-50 cursor-pointer" title="Xóa học sinh">
+                      <button onclick="App.deleteStudent('${this.jsId(st.studentId)}')" class="w-8 h-8 inline-flex items-center justify-center text-xs text-red-500 hover:text-red-700 transition rounded-lg hover:bg-red-50 cursor-pointer" title="Xóa học sinh">
                         <i class="fa-solid fa-trash-can"></i>
                       </button>
                     </div>
@@ -16427,7 +17183,7 @@ const App = {
               </select>
               <select id="bulkGradeFilterClass" onchange="App.filterBulkGradeStudents()" class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-semibold text-slate-700 outline-none cursor-pointer">
                 <option value="ALL">Tất cả các lớp</option>
-                ${allClasses.map(c => `<option value="${c}">Lớp ${c}</option>`).join('')}
+                ${allClasses.map(c => `<option value="${this.escapeHtmlAttr(c)}">Lớp ${this.escapeHtmlAttr(c)}</option>`).join('')}
               </select>
             </div>
 
@@ -16435,17 +17191,17 @@ const App = {
               ${this.state.students.map(st => {
                 const g = this.getStudentGrade(st);
                 return `
-                  <label class="bulk-grade-student-row flex items-center justify-between px-3.5 py-2.5 hover:bg-indigo-50/40 cursor-pointer" data-grade="${g}" data-class="${st.className || '12A1'}" data-search="${(st.fullName + ' ' + st.studentId + ' ' + (st.className || '')).toLowerCase()}">
+                  <label class="bulk-grade-student-row flex items-center justify-between px-3.5 py-2.5 hover:bg-indigo-50/40 cursor-pointer" data-grade="${g}" data-class="${this.escapeHtmlAttr(st.className || '12A1')}" data-search="${this.escapeHtmlAttr((st.fullName + ' ' + st.studentId + ' ' + (st.className || '')).toLowerCase())}">
                     <div class="flex items-center gap-2.5 min-w-0">
-                      <input type="checkbox" name="bulkGradeStudentCheck" value="${st.studentId}" onchange="App.updateBulkGradeCounter()" class="rounded text-indigo-600">
+                      <input type="checkbox" name="bulkGradeStudentCheck" value="${this.escapeHtmlAttr(st.studentId)}" onchange="App.updateBulkGradeCounter()" class="rounded text-indigo-600">
                       <div class="truncate">
-                        <span class="font-bold text-slate-900">${st.fullName}</span>
-                        <span class="font-mono text-indigo-600 ml-1.5">${st.studentId}</span>
+                        <span class="font-bold text-slate-900">${this.escapeHtmlAttr(st.fullName)}</span>
+                        <span class="font-mono text-indigo-600 ml-1.5">${this.escapeHtmlAttr(st.studentId)}</span>
                       </div>
                     </div>
                     <div class="flex items-center gap-1.5 shrink-0">
                       <span class="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-100 font-bold">Khối ${g}</span>
-                      <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-semibold">Lớp ${st.className || '12A1'}</span>
+                      <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-semibold">Lớp ${this.escapeHtmlAttr(st.className || '12A1')}</span>
                     </div>
                   </label>
                 `;
@@ -16594,8 +17350,8 @@ const App = {
               ${this.getClassGroupsDatalistHtml()}
             </div>
             <div>
-              <label class="block text-xs font-bold text-slate-700 mb-1">Mật khẩu cấp *</label>
-              <input type="text" id="newStudentPass" value="123" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
+              <label class="block text-xs font-bold text-slate-700 mb-1">Mật khẩu cấp</label>
+              <input type="text" id="newStudentPass" autocomplete="off" spellcheck="false" placeholder="Để trống: máy tự tạo" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
             </div>
           </div>
 
@@ -16645,7 +17401,139 @@ const App = {
     this.openModalElement(modal);
   },
 
-  handleAddStudentSubmit() {
+  // --- TÀI KHOẢN & MẬT KHẨU: máy chủ giữ bản băm, trang web chỉ biết tình trạng và chỉ hiện mật khẩu mới đúng một lần ---
+  getAccountStatus(role, id) {
+    const accounts = this.state.accounts || {};
+    const key = `${role}:${String(id || '').trim().toUpperCase()}`;
+    const acc = accounts[key] || accounts[Object.keys(accounts).find(k => k.toUpperCase() === key.toUpperCase()) || ''] || null;
+    const lastLogin = acc && acc.lastLoginAt ? new Date(acc.lastLoginAt) : null;
+    const lastLoginText = lastLogin && !Number.isNaN(lastLogin.getTime()) ? lastLogin.toLocaleString('vi-VN') : 'Chưa đăng nhập lần nào';
+    if (Object.keys(accounts).length === 0) {
+      return { key: 'unknown', label: 'Chưa tải được tình trạng', cls: 'bg-slate-100 text-slate-600 border-slate-200', lastLoginText: '--' };
+    }
+    if (!acc || !acc.has) return { key: 'none', label: 'Chưa có mật khẩu', cls: 'bg-red-50 text-red-600 border-red-200', lastLoginText };
+    if (acc.weak) return { key: 'weak', label: 'Mật khẩu yếu', cls: 'bg-amber-50 text-amber-700 border-amber-200', lastLoginText };
+    return { key: 'ok', label: 'Đã có mật khẩu', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200', lastLoginText };
+  },
+
+  renderAccountStatusBadge(role, id) {
+    const st = this.getAccountStatus(role, id);
+    return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold border ${st.cls}" title="Đăng nhập gần nhất: ${this.escapeHtmlAttr(st.lastLoginText)}"><i class="fa-solid fa-key text-[9px]"></i>${st.label}</span>`;
+  },
+
+  // Đặt mật khẩu cho một tài khoản. Tài khoản phải có trên máy chủ nên đẩy thay đổi đang chờ lên trước.
+  async setAccountPassword(role, id, password) {
+    if (this.state.unsyncedAdminChanges && this.isServerSyncEnabled()) {
+      const pushed = await this.pushAdminStateToCloud({ manual: false });
+      if (!pushed) return { ok: false, error: 'network' };
+    }
+    const r = await KT.setPasswords([{ role, id, password }]);
+    const failed = (r.failed || [])[0];
+    if (!r.ok) return r;
+    if (failed) return { ok: false, error: 'invalid', reason: failed.reason };
+    this.markPasswordSet(role, id);
+    return { ok: true };
+  },
+
+  markPasswordSet(role, id) {
+    const key = `${role}:${String(id || '').trim().toUpperCase()}`;
+    const accounts = this.state.accounts || {};
+    this.state.accounts = { ...accounts, [key]: { ...(accounts[key] || {}), has: true, weak: false, changedAt: new Date().toISOString() } };
+    this._cloudWriteSeq = (this._cloudWriteSeq || 0) + 1;
+  },
+
+  // Tạo mật khẩu ngẫu nhiên, lưu lên máy chủ rồi hiện đúng một lần cho Giáo viên chép
+  async issueNewPassword(role, id, name = '') {
+    const pass = KT.randomPassword(role === 'admin' ? 10 : 8);
+    if (!pass) {
+      this.notify('Trình duyệt này không tạo được mật khẩu ngẫu nhiên an toàn. Vui lòng dùng trình duyệt mới hơn hoặc tự nhập mật khẩu.', 'warning', 'Chưa tạo được mật khẩu');
+      return false;
+    }
+    const r = await this.setAccountPassword(role, id, pass);
+    if (!r.ok) {
+      this.notify(`${KT.errorText(r)}\nTài khoản ${id} chưa được cấp mật khẩu mới. Vui lòng thử lại bằng nút "Cấp mật khẩu mới".`, 'warning', 'Chưa cấp được mật khẩu');
+      return false;
+    }
+    if (this.canSafelyAutoReRender()) this.renderPreservingScroll();
+    this.showIssuedPassword({ id, name, password: pass });
+    return true;
+  },
+
+  confirmIssuePassword(role, id) {
+    const rec = role === 'admin' ? this.findAdminAccount(id) : (this.state.students || []).find(s => s && s.studentId === id);
+    if (!rec) return;
+    this.confirmDialog(
+      `Cấp mật khẩu mới cho ${rec.fullName || id} (${id})?\nMật khẩu cũ hết hiệu lực ngay và tài khoản này phải đăng nhập lại trên mọi máy.`,
+      () => this.issueNewPassword(role, id, rec.fullName || ''),
+      { title: 'Cấp mật khẩu mới', icon: 'fa-key', confirmText: 'Cấp mật khẩu mới' }
+    );
+  },
+
+  showIssuedPassword({ id, name, password }) {
+    if (typeof document === 'undefined') return;
+    document.getElementById('issuedPasswordModal')?.remove();
+    const modal = document.createElement('div');
+    modal.id = 'issuedPasswordModal';
+    modal.className = 'fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm animate-fade-in';
+    modal.style.zIndex = '80';
+    modal.innerHTML = `
+      <div class="bg-white rounded-2xl p-4 sm:p-5 max-w-md w-full shadow-2xl border border-slate-200 space-y-3">
+        <div>
+          <h3 class="text-sm sm:text-base font-extrabold text-slate-900">Mật khẩu mới đã cấp</h3>
+          <p class="text-xs text-slate-500 mt-0.5">Mật khẩu chỉ hiện một lần này. Chép lại trước khi đóng.</p>
+        </div>
+        <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-sm space-y-1.5">
+          <div class="flex items-center justify-between gap-2"><span class="text-xs text-slate-500">Tài khoản</span><strong class="text-slate-800 text-right">${this.escapeHtmlAttr(name)}</strong></div>
+          <div class="flex items-center justify-between gap-2"><span class="text-xs text-slate-500">Mã đăng nhập</span><strong class="font-mono text-indigo-700">${this.escapeHtmlAttr(id)}</strong></div>
+          <div class="flex items-center justify-between gap-2"><span class="text-xs text-slate-500">Mật khẩu</span><strong class="font-mono text-lg text-slate-900" style="user-select:all">${this.escapeHtmlAttr(password)}</strong></div>
+        </div>
+        <div class="flex gap-2 pt-1">
+          <button type="button" data-act="copy" class="flex-1 py-2.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs transition cursor-pointer">Sao chép để gửi</button>
+          <button type="button" data-act="close" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-semibold text-xs transition cursor-pointer shrink-0">Đã chép, đóng</button>
+        </div>
+      </div>
+    `;
+    this.openModalElement(modal);
+    const copyBtn = modal.querySelector('[data-act="copy"]');
+    copyBtn?.addEventListener('click', async () => {
+      const text = `Trang thi: ${this.PUBLIC_APP_URL}\nMã đăng nhập: ${id}\nMật khẩu: ${password}`;
+      try {
+        await navigator.clipboard.writeText(text);
+        copyBtn.textContent = 'Đã sao chép';
+      } catch (_) {
+        copyBtn.textContent = 'Không sao chép được, hãy chép tay';
+      }
+    });
+    modal.querySelector('[data-act="close"]')?.addEventListener('click', () => modal.remove());
+  },
+
+  openBulkPasswordModal() {
+    if (typeof KTAccounts === 'undefined' || !KTAccounts || typeof KTAccounts.open !== 'function') {
+      this.notify('Chưa tải được phần cấp mật khẩu. Vui lòng tải lại trang rồi thử lại.', 'warning', 'Chưa sẵn sàng');
+      return;
+    }
+    KTAccounts.open({
+      students: this.state.students,
+      accounts: Object.keys(this.state.accounts || {}).length > 0 ? this.state.accounts : null,
+      setPasswords: async (items) => {
+        // Học sinh vừa thêm mà chưa lên máy chủ thì chưa cấp mật khẩu được: đẩy danh sách lên trước
+        if (this.state.unsyncedAdminChanges && this.isServerSyncEnabled()) {
+          const pushed = await this.pushAdminStateToCloud({ manual: false });
+          if (!pushed) return { ok: false, error: 'network', done: 0, failed: items.map(it => ({ role: it.role, id: it.id, reason: 'network' })) };
+        }
+        return KT.setPasswords(items);
+      },
+      notify: (...args) => this.notify(...args),
+      confirm: (...args) => this.confirmDialog(...args),
+      onDone: ({ done } = {}) => {
+        (Array.isArray(done) ? done : []).forEach(id => this.markPasswordSet('student', id));
+        const host = typeof document !== 'undefined' ? document.getElementById('adminStudentTableContainer') : null;
+        if (host) host.innerHTML = this.renderStudentTableHtml();
+      }
+    });
+  },
+
+  async handleAddStudentSubmit() {
     const id = document.getElementById('newStudentId').value.trim().toUpperCase();
     const name = document.getElementById('newStudentName').value.trim();
     const nickname = (document.getElementById('newStudentNickname')?.value || '').trim();
@@ -16666,6 +17554,7 @@ const App = {
       this.notify('Mã học sinh này đã tồn tại trên hệ thống!', 'error', 'Trùng mã học sinh');
       return;
     }
+    if (pass && !this.checkNewPassword('student', id, pass)) return;
 
     const extraAllowedGrades = Array.from(document.querySelectorAll('#addStudentModal input[name="newStudentExtraGrade"]:checked'))
       .map(el => parseInt(el.value, 10))
@@ -16677,7 +17566,6 @@ const App = {
       nickname: nickname,
       grade: grade,
       className: cls || `${grade}A1`,
-      password: pass || '123',
       phone: phone,
       parentName: parent,
       notes: notes,
@@ -16688,11 +17576,30 @@ const App = {
       extraAllowedGrades
     });
 
+    this.unmarkDeletedId(id);
     this.saveData({ markAdminDirty: true });
     const modal = document.getElementById('addStudentModal');
     if (modal) modal.remove();
     this.render();
-    this.notify(`Đã cấp thành công tài khoản cho học sinh: ${name} (Mã: ${id} • Khối ${grade}).`, 'success', 'Cấp tài khoản thành công');
+    if (!pass) return this.issueNewPassword('student', id, name);
+    const r = await this.setAccountPassword('student', id, pass);
+    if (r.ok) {
+      this.notify(`Đã cấp thành công tài khoản cho học sinh: ${name} (Mã: ${id} • Khối ${grade}).`, 'success', 'Cấp tài khoản thành công');
+    } else {
+      this.notify(`Đã tạo hồ sơ ${name} (${id}) nhưng chưa đặt được mật khẩu.\n${KT.errorText(r)}\nMở hồ sơ em và bấm "Cấp mật khẩu mới" để thử lại.`, 'warning', 'Chưa đặt được mật khẩu');
+    }
+    return r.ok;
+  },
+
+  // Kiểm nhanh trên máy trước khi gửi (máy chủ vẫn kiểm lại)
+  checkNewPassword(role, id, pass) {
+    const min = role === 'admin' ? 8 : 6;
+    let reason = '';
+    if (pass.length < min) reason = 'short';
+    else if (pass.trim().toUpperCase() === String(id || '').trim().toUpperCase()) reason = 'weak';
+    if (!reason) return true;
+    this.notify(KT.errorText({ ok: false, error: 'invalid', reason }), 'warning', 'Mật khẩu chưa hợp lệ');
+    return false;
   },
 
   // --- CHỈNH SỬA TÀI KHOẢN & THÔNG TIN HỌC SINH (ADMIN EDIT MODAL) ---
@@ -16716,7 +17623,7 @@ const App = {
             </div>
             <div class="min-w-0">
               <h3 class="font-extrabold text-sm sm:text-base text-slate-900">Chỉnh Sửa Hồ Sơ Học Sinh</h3>
-              <p class="text-xs text-slate-500 mt-0.5">Mã hiện tại: <span class="font-mono text-indigo-600 font-bold">${student.studentId}</span> • Khối ${curGrade}</p>
+              <p class="text-xs text-slate-500 mt-0.5">Mã hiện tại: <span class="font-mono text-indigo-600 font-bold">${this.escapeHtmlAttr(student.studentId)}</span> • Khối ${curGrade}</p>
             </div>
           </div>
           <button onclick="document.getElementById('editStudentModal').remove()" class="text-slate-400 hover:text-slate-600 cursor-pointer w-8 h-8 rounded-full flex items-center justify-center hover:bg-slate-100 transition shrink-0">
@@ -16724,22 +17631,22 @@ const App = {
           </button>
         </div>
 
-        <form onsubmit="event.preventDefault(); App.handleEditStudentSubmit('${student.studentId}');" class="p-4 sm:p-6 space-y-4 text-sm">
+        <form onsubmit="event.preventDefault(); App.handleEditStudentSubmit('${this.jsId(student.studentId)}');" class="p-4 sm:p-6 space-y-4 text-sm">
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label class="block text-xs font-bold text-slate-700 mb-1">Mã Học Sinh <span class="text-indigo-600 font-normal">(IN HOA)</span> *</label>
-              <input type="text" id="editStudentId" required value="${student.studentId}" autocapitalize="characters" spellcheck="false" oninput="App.forceUppercaseInput(this)" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono font-bold input-uppercase text-indigo-700 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
-              <p class="text-[11px] text-amber-600 mt-1"><i class="fa-solid fa-circle-info mr-1"></i>Đổi mã sẽ tự động cập nhật đồng bộ các bài thi cũ.</p>
+              <input type="text" id="editStudentId" required value="${this.escapeHtmlAttr(student.studentId)}" autocapitalize="characters" spellcheck="false" oninput="App.forceUppercaseInput(this)" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono font-bold input-uppercase text-indigo-700 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
+              <p class="text-[11px] text-amber-600 mt-1"><i class="fa-solid fa-circle-info mr-1"></i>Đổi mã sẽ chuyển các bài thi cũ sang mã mới và cấp mật khẩu mới cho mã đó.</p>
             </div>
             <div>
               <label class="block text-xs font-bold text-slate-700 mb-1">Họ và Tên Học Sinh *</label>
-              <input type="text" id="editStudentName" required value="${student.fullName}" placeholder="Nguyễn Văn An" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-bold text-slate-800 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
+              <input type="text" id="editStudentName" required value="${this.escapeHtmlAttr(student.fullName)}" placeholder="Nguyễn Văn An" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-bold text-slate-800 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
             </div>
           </div>
 
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1">Biệt danh / Tên khác (Tùy chọn, hiển thị bảng xếp hạng)</label>
-            <input type="text" id="editStudentNickname" value="${student.nickname || ''}" placeholder="VD: Bách Khoa, Toán Thủ..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-semibold text-indigo-700 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
+            <input type="text" id="editStudentNickname" value="${this.escapeHtmlAttr(student.nickname || '')}" placeholder="VD: Bách Khoa, Toán Thủ..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-semibold text-indigo-700 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -16756,26 +17663,27 @@ const App = {
             </div>
             <div>
               <label class="block text-xs font-bold text-slate-700 mb-1 flex items-center justify-between">
-                <span>Mật khẩu tài khoản *</span>
-                <button type="button" onclick="const p=document.getElementById('editStudentPass');p.value='123';p.type='text';const ic=document.getElementById('editStudentPassEyeIcon');if(ic)ic.className='fa-solid fa-eye-slash text-xs';" class="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer">Đặt lại '123'</button>
+                <span>Đặt mật khẩu mới</span>
+                ${this.renderAccountStatusBadge('student', student.studentId)}
               </label>
               <div class="relative">
-                <input type="password" id="editStudentPass" required value="${student.password || '123'}" class="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-slate-300 font-mono text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
+                <input type="password" id="editStudentPass" autocomplete="new-password" placeholder="Để trống: giữ nguyên" class="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-slate-300 font-mono text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
                 <button type="button" id="toggleEditStudentPassBtn" onclick="App.toggleInputPassword('editStudentPass', 'editStudentPassEyeIcon')" class="absolute inset-y-0 right-0 px-3 flex items-center text-slate-400 hover:text-indigo-600 cursor-pointer" title="Bấm để xem hoặc ẩn mật khẩu">
                   <i id="editStudentPassEyeIcon" class="fa-solid fa-eye text-xs"></i>
                 </button>
               </div>
+              <button type="button" onclick="document.getElementById('editStudentModal').remove(); App.confirmIssuePassword('student', '${this.jsId(student.studentId)}')" class="mt-1 text-[11px] font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer">Cấp mật khẩu mới ngẫu nhiên</button>
             </div>
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label class="block text-xs font-bold text-slate-700 mb-1">Số điện thoại / Zalo</label>
-              <input type="tel" id="editStudentPhone" value="${student.phone || ''}" placeholder="0912345678" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
+              <input type="tel" id="editStudentPhone" value="${this.escapeHtmlAttr(student.phone || '')}" placeholder="0912345678" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
             </div>
             <div>
               <label class="block text-xs font-bold text-slate-700 mb-1">Họ tên Phụ huynh / Liên hệ</label>
-              <input type="text" id="editStudentParent" value="${student.parentName || ''}" placeholder="Bác Nam (Phụ huynh)" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
+              <input type="text" id="editStudentParent" value="${this.escapeHtmlAttr(student.parentName || '')}" placeholder="Bác Nam (Phụ huynh)" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
             </div>
           </div>
 
@@ -16789,7 +17697,7 @@ const App = {
             </div>
             <div>
               <label class="block text-xs font-bold text-slate-700 mb-1">Ghi chú của giáo viên</label>
-              <input type="text" id="editStudentNotes" value="${student.notes || ''}" placeholder="VD: Học sinh cần chú ý hình học không gian..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
+              <input type="text" id="editStudentNotes" value="${this.escapeHtmlAttr(student.notes || '')}" placeholder="VD: Học sinh cần chú ý hình học không gian..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
             </div>
           </div>
 
@@ -16813,7 +17721,7 @@ const App = {
           </div>
 
           <div class="pt-4 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3">
-            <button type="button" onclick="App.deleteStudent('${student.studentId}')" class="text-xs font-bold text-red-600 hover:text-red-700 hover:underline flex items-center gap-1 cursor-pointer">
+            <button type="button" onclick="App.deleteStudent('${this.jsId(student.studentId)}')" class="text-xs font-bold text-red-600 hover:text-red-700 hover:underline flex items-center gap-1 cursor-pointer">
               <i class="fa-solid fa-trash-can"></i>Xóa học sinh này
             </button>
             <div class="flex items-center space-x-2.5 w-full sm:w-auto">
@@ -16831,7 +17739,7 @@ const App = {
     this.openModalElement(modal);
   },
 
-  handleEditStudentSubmit(originalId) {
+  async handleEditStudentSubmit(originalId) {
     const newId = document.getElementById('editStudentId').value.trim().toUpperCase();
     const name = document.getElementById('editStudentName').value.trim();
     const nickname = (document.getElementById('editStudentNickname')?.value || '').trim();
@@ -16856,13 +17764,17 @@ const App = {
 
     const student = this.state.students.find(s => s.studentId === originalId);
     if (!student) return;
+    if (pass && !this.checkNewPassword('student', newId, pass)) return;
 
     // Đồng bộ sang submissions, exams và homeworks nếu đổi mã học sinh
+    const movedSubs = [];
     if (newId !== originalId) {
       this.state.submissions.forEach(sub => {
         if (sub.studentId === originalId) {
           sub.studentId = newId;
           sub.studentName = name;
+          sub.updatedAt = new Date().toISOString();
+          movedSubs.push(sub);
         }
       });
       this.state.exams.forEach(ex => {
@@ -16891,7 +17803,6 @@ const App = {
     student.nickname = nickname;
     student.grade = grade;
     student.className = cls || `${grade}A1`;
-    student.password = pass || '123';
     student.phone = phone;
     student.parentName = parent;
     student.status = status;
@@ -16906,6 +17817,7 @@ const App = {
 
     if (newId !== originalId) {
       this.markDeletedId(originalId);
+      this.unmarkDeletedId(newId);
     }
     this.deleteStudentUpdateFromCloud(originalId);
     if (newId !== originalId) this.deleteStudentUpdateFromCloud(newId);
@@ -16913,7 +17825,19 @@ const App = {
     const modal = document.getElementById('editStudentModal');
     if (modal) modal.remove();
     this.render();
-    this.notify(`Đã cập nhật thông tin học sinh "${name}" (${newId} • Khối ${grade}) thành công!`, 'success', 'Lưu hồ sơ thành công');
+    if (movedSubs.length > 0) this.pushManySubmissionsToCloud(movedSubs);
+
+    // Mật khẩu gắn với mã đăng nhập: mã mới chưa có mật khẩu nên phải cấp, dù ô mật khẩu để trống
+    if (!pass && newId !== originalId) return this.issueNewPassword('student', newId, name);
+    if (pass) {
+      const r = await this.setAccountPassword('student', newId, pass);
+      if (!r.ok) {
+        this.notify(`Đã lưu hồ sơ "${name}" (${newId}) nhưng chưa đổi được mật khẩu.\n${KT.errorText(r)}`, 'warning', 'Chưa đổi được mật khẩu');
+        return false;
+      }
+    }
+    this.notify(`Đã cập nhật thông tin học sinh "${name}" (${newId} • Khối ${grade}) thành công!${pass ? '\nMật khẩu mới có hiệu lực ngay.' : ''}`, 'success', 'Lưu hồ sơ thành công');
+    return true;
   },
 
   // --- HỌC SINH TỰ CHỈNH SỬA HỒ SƠ & MẬT KHẨU CÁ NHÂN ---
@@ -16921,6 +17845,7 @@ const App = {
     const u = this.state.currentUser;
     if (!u || u.role !== 'student') return;
     const currentStudent = this.state.students.find(s => s.studentId === u.studentId) || u;
+    const phoneMasked = String(currentStudent.phone || '').includes('•'); // máy chủ chỉ trả vài số cuối
 
     const modal = document.createElement('div');
     modal.id = 'selfEditStudentModal';
@@ -16934,7 +17859,7 @@ const App = {
             </div>
             <div class="min-w-0">
               <h3 class="font-extrabold text-sm sm:text-base text-slate-900">Hồ Sơ Cá Nhân &amp; Đổi Mật Khẩu</h3>
-              <p class="text-xs text-slate-500 mt-0.5">Tài khoản học sinh: <span class="font-mono text-indigo-600 font-bold">${currentStudent.studentId}</span></p>
+              <p class="text-xs text-slate-500 mt-0.5">Tài khoản học sinh: <span class="font-mono text-indigo-600 font-bold">${this.escapeHtmlAttr(currentStudent.studentId)}</span></p>
             </div>
           </div>
           <button onclick="document.getElementById('selfEditStudentModal').remove()" class="text-slate-400 hover:text-slate-600 cursor-pointer w-8 h-8 rounded-full flex items-center justify-center hover:bg-slate-100 transition shrink-0">
@@ -16944,8 +17869,8 @@ const App = {
 
         <form onsubmit="event.preventDefault(); App.handleStudentSelfEditSubmit();" class="p-4 sm:p-6 space-y-4 text-sm">
           <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs flex justify-between items-center">
-            <div>Mã học sinh: <strong class="font-mono text-indigo-700">${currentStudent.studentId}</strong></div>
-            <div>Khối <strong class="text-indigo-700">${this.getStudentGrade(currentStudent)}</strong> • Lớp <strong class="text-slate-800">${currentStudent.className || '12'}</strong></div>
+            <div>Mã học sinh: <strong class="font-mono text-indigo-700">${this.escapeHtmlAttr(currentStudent.studentId)}</strong></div>
+            <div>Khối <strong class="text-indigo-700">${this.getStudentGrade(currentStudent)}</strong> • Lớp <strong class="text-slate-800">${this.escapeHtmlAttr(currentStudent.className || '12')}</strong></div>
           </div>
 
           <div>
@@ -16953,23 +17878,30 @@ const App = {
               <label class="block text-xs font-bold text-slate-700">Họ và Tên Thật *</label>
               <span class="text-[11px] text-slate-400 flex items-center gap-1"><i class="fa-solid fa-lock text-[10px]"></i>Chỉ Thầy/Cô được sửa</span>
             </div>
-            <input type="text" id="selfEditName" value="${currentStudent.fullName}" readonly disabled class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-100 text-slate-500 font-bold cursor-not-allowed select-none outline-none" title="Họ tên thật do Thầy/Cô quản lý và không được tự ý sửa">
+            <input type="text" id="selfEditName" value="${this.escapeHtmlAttr(currentStudent.fullName)}" readonly disabled class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-100 text-slate-500 font-bold cursor-not-allowed select-none outline-none" title="Họ tên thật do Thầy/Cô quản lý và không được tự ý sửa">
           </div>
 
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1">Biệt danh / Tên khác (Tùy chọn)</label>
-            <input type="text" id="selfEditNickname" value="${currentStudent.nickname || ''}" placeholder="VD: Bách Khoa, Toán Thủ..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-bold text-indigo-700 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
+            <input type="text" id="selfEditNickname" maxlength="40" value="${this.escapeHtmlAttr(currentStudent.nickname || '')}" placeholder="VD: Bách Khoa, Toán Thủ..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-bold text-indigo-700 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
             <p class="text-[11px] text-slate-400 mt-1"><i class="fa-solid fa-circle-info mr-1 text-indigo-400"></i>Tên này sẽ hiển thị thay bạn trên bảng xếp hạng và các mục vinh danh.</p>
           </div>
 
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1">Số điện thoại / Zalo</label>
-            <input type="tel" id="selfEditPhone" value="${currentStudent.phone || ''}" placeholder="0912345678" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
+            <input type="tel" id="selfEditPhone" maxlength="20" value="${phoneMasked ? '' : this.escapeHtmlAttr(currentStudent.phone || '')}" placeholder="${phoneMasked ? `Đang lưu ${this.escapeHtmlAttr(currentStudent.phone)}, để trống là giữ nguyên` : '0912345678'}" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
           </div>
 
-          <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1">Mật khẩu mới (Để đăng nhập lần sau) *</label>
-            <input type="text" id="selfEditPass" required value="${currentStudent.password || '123'}" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1">Mật khẩu hiện tại</label>
+              <input type="password" id="selfEditOldPass" autocomplete="current-password" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1">Mật khẩu mới (từ 6 ký tự)</label>
+              <input type="password" id="selfEditPass" autocomplete="new-password" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
+            </div>
+            <p class="sm:col-span-2 text-[11px] text-slate-400"><i class="fa-solid fa-circle-info mr-1 text-indigo-400"></i>Không đổi mật khẩu thì để trống cả hai ô.</p>
           </div>
 
           <div class="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
@@ -16991,41 +17923,55 @@ const App = {
     this.openModalElement(modal);
   },
 
-  handleStudentSelfEditSubmit() {
+  async handleStudentSelfEditSubmit() {
     const u = this.state.currentUser;
-    if (!u || u.role !== 'student') return;
+    if (!u || u.role !== 'student') return false;
+    if (u._isTeacherPreview) {
+      this.notify('Đang xem thử như học sinh nên không sửa hồ sơ ở đây được. Thầy/Cô sửa trong mục quản lý học sinh.', 'info', 'Chế độ xem thử');
+      return false;
+    }
 
     const nickname = (document.getElementById('selfEditNickname')?.value || '').trim();
     const phone = (document.getElementById('selfEditPhone')?.value || '').trim();
-    const pass = (document.getElementById('selfEditPass')?.value || '').trim();
+    const oldPass = document.getElementById('selfEditOldPass')?.value || '';
+    const passEl = document.getElementById('selfEditPass');
+    const pass = passEl?.value || '';
 
-    if (!pass) {
-      this.notify('Vui lòng nhập Mật khẩu!', 'warning', 'Thiếu thông tin bắt buộc');
-      return;
+    if (pass && !oldPass) {
+      this.notify('Em nhập mật khẩu đang dùng rồi mới đổi được mật khẩu mới.', 'warning', 'Thiếu mật khẩu hiện tại');
+      return false;
     }
-
-    const student = this.state.students.find(s => s.studentId === u.studentId);
-    if (student) {
-      // Họ tên thật giữ nguyên do Thầy/Cô quản lý, học sinh chỉ đổi biệt danh, phone, password
-      student.nickname = nickname;
-      student.phone = phone;
-      student.password = pass;
-      student.passwordChangedByStudent = true;
-      student.lastPasswordChange = new Date().toISOString();
-      student.updatedAt = new Date().toISOString();
+    if (oldPass && !pass) {
+      this.notify('Em nhập mật khẩu mới, hoặc xoá trống cả hai ô mật khẩu nếu không muốn đổi.', 'warning', 'Thiếu mật khẩu mới');
+      return false;
     }
+    if (pass && !this.checkNewPassword('student', u.studentId, pass)) return false;
 
-    u.nickname = nickname;
-    u.phone = phone;
-    u.password = pass;
-    this.saveSessionUser(u);
+    // Chỉ gửi phần thay đổi. Số điện thoại máy chủ trả về dạng che (•) nên không gửi lại dạng đó.
+    const changes = {};
+    if (nickname !== String(u.nickname || '')) changes.nickname = nickname;
+    if (phone && !phone.includes('•') && phone !== String(u.phone || '')) changes.phone = phone;
 
-    this.saveData();
-    if (student) this.pushStudentSubmissionToCloud(null, student);
-    const modal = document.getElementById('selfEditStudentModal');
-    if (modal) modal.remove();
-    this.render();
-    this.notify('Đã cập nhật hồ sơ cá nhân và biệt danh thành công! Mật khẩu mới đã được đồng bộ với hệ thống giáo viên.', 'success', 'Cập nhật hồ sơ thành công');
+    return this.withLoginBusy(passEl, async () => {
+      if (pass) {
+        const r = await KT.changePassword(oldPass, pass);
+        if (!r.ok) {
+          this.notify(KT.errorText(r), 'warning', 'Chưa đổi được mật khẩu');
+          return false;
+        }
+      }
+      if (Object.keys(changes).length > 0) {
+        const r = await this.sendMyStudentUpdate(changes);
+        if (!r.ok) {
+          this.notify(`${pass ? 'Mật khẩu đã đổi xong, nhưng phần hồ sơ thì chưa lưu được.\n' : ''}${KT.errorText(r)}`, 'warning', 'Chưa lưu được hồ sơ');
+          return false;
+        }
+      }
+      document.getElementById('selfEditStudentModal')?.remove();
+      this.render();
+      this.notify(pass ? 'Đã lưu. Từ lần đăng nhập sau em dùng mật khẩu mới.' : 'Đã cập nhật hồ sơ cá nhân.', 'success', 'Cập nhật hồ sơ thành công');
+      return true;
+    }, 'Đang lưu...');
   },
 
   toggleStudentStatus(id) {
@@ -18471,7 +19417,7 @@ const App = {
                 <label class="inline-flex items-center justify-between gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-teal-200 cursor-pointer hover:bg-teal-50 font-bold text-slate-700">
                   <span class="inline-flex items-center gap-1.5 truncate">
                     <input type="checkbox" name="newExamClassCheck" value="${this.escapeHtmlAttr(cg.name)}" class="rounded text-teal-600">
-                    <span class="truncate">${cg.name}</span>
+                    <span class="truncate">${this.escapeHtmlAttr(cg.name)}</span>
                   </span>
                   <span class="text-[10px] font-mono text-slate-400 shrink-0">${cg.studentCount} HS</span>
                 </label>
@@ -18485,11 +19431,11 @@ const App = {
               ${this.state.students.map(st => `
                 <label class="flex items-center justify-between px-3 py-1.5 hover:bg-indigo-50/40 cursor-pointer">
                   <span class="flex items-center gap-2">
-                    <input type="checkbox" name="newExamStudentCheck" value="${st.studentId}" class="rounded text-indigo-600">
-                    <span class="font-bold text-slate-800">${st.fullName}</span>
-                    <span class="font-mono text-indigo-600 text-[11px]">${st.studentId}</span>
+                    <input type="checkbox" name="newExamStudentCheck" value="${this.escapeHtmlAttr(st.studentId)}" class="rounded text-indigo-600">
+                    <span class="font-bold text-slate-800">${this.escapeHtmlAttr(st.fullName)}</span>
+                    <span class="font-mono text-indigo-600 text-[11px]">${this.escapeHtmlAttr(st.studentId)}</span>
                   </span>
-                  <span class="text-[11px] text-slate-500">Khối ${this.getStudentGrade(st)} • Lớp ${st.className || '12'}</span>
+                  <span class="text-[11px] text-slate-500">Khối ${this.getStudentGrade(st)} • Lớp ${this.escapeHtmlAttr(st.className || '12')}</span>
                 </label>
               `).join('')}
             </div>
@@ -19337,17 +20283,6 @@ const App = {
     this.viewSubmissionDetail(subId);
   },
 
-  toggleStudentPassReveal(studentId) {
-    const st = this.state.students.find(s => s.studentId === studentId);
-    const valEl = document.getElementById('detailStudentPassValue');
-    const iconEl = document.getElementById('detailStudentPassIcon');
-    if (!st || !valEl) return;
-    const isMasked = valEl.getAttribute('data-masked') !== 'false';
-    valEl.setAttribute('data-masked', isMasked ? 'false' : 'true');
-    valEl.textContent = isMasked ? (st.password || '123') : '••••••';
-    if (iconEl) iconEl.className = `fa-solid ${isMasked ? 'fa-eye-slash' : 'fa-eye'} text-[11px] text-indigo-600`;
-  },
-
   toggleInputPassword(inputId, iconId) {
     const inp = document.getElementById(inputId);
     const ic = document.getElementById(iconId);
@@ -19371,7 +20306,7 @@ const App = {
     const validScores = examOnlySubs.map(s => Number(s.scoreResult.totalScore));
     const avgScore = validScores.length > 0 ? (validScores.reduce((a, b) => a + b, 0) / validScores.length).toFixed(2) : '--';
     const maxScore = validScores.length > 0 ? Math.max(...validScores).toFixed(2) : '--';
-    const totalViolations = examOnlySubs.reduce((a, b) => a + (b.tabSwitches || 0), 0);
+    const totalViolations = examOnlySubs.reduce((a, b) => a + (Number(b.tabSwitches) || 0), 0);
 
     const wasOpen = Boolean(document.getElementById('studentDetailModal'));
     document.getElementById('studentDetailModal')?.remove();
@@ -19388,9 +20323,9 @@ const App = {
             </div>
             <div class="min-w-0 flex-1">
               <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                <h3 class="text-base sm:text-xl font-extrabold text-slate-900 break-words">${student.fullName}</h3>
-                ${student.nickname ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200 shrink-0" title="Biệt danh / Tên khác của học sinh"><i class="fa-solid fa-tag text-[10px] mr-1 text-amber-500"></i>Biệt danh: ${student.nickname}</span>` : ''}
-                <span class="px-2 py-0.5 rounded-full text-xs font-bold font-mono bg-indigo-100 text-indigo-800 shrink-0">${student.studentId}</span>
+                <h3 class="text-base sm:text-xl font-extrabold text-slate-900 break-words">${this.escapeHtmlAttr(student.fullName)}</h3>
+                ${student.nickname ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200 shrink-0" title="Biệt danh / Tên khác của học sinh"><i class="fa-solid fa-tag text-[10px] mr-1 text-amber-500"></i>Biệt danh: ${this.escapeHtmlAttr(student.nickname)}</span>` : ''}
+                <span class="px-2 py-0.5 rounded-full text-xs font-bold font-mono bg-indigo-100 text-indigo-800 shrink-0">${this.escapeHtmlAttr(student.studentId)}</span>
                 <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-bold shrink-0 ${student.status === 'active' ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}">
                   <span class="w-2 h-2 rounded-full ${student.status === 'active' ? 'bg-emerald-500' : 'bg-red-500'}"></span>
                   <span>${student.status === 'active' ? 'Đang hoạt động' : 'Đã khóa'}</span>
@@ -19398,26 +20333,20 @@ const App = {
               </div>
               <p class="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span>Khối: <strong class="text-indigo-700">Khối ${this.getStudentGrade(student)}</strong></span>
-                <span>• Lớp: <strong class="text-slate-700">${student.className || '12'}</strong></span>
+                <span>• Lớp: <strong class="text-slate-700">${this.escapeHtmlAttr(student.className || '12')}</strong></span>
                 <span class="inline-flex items-center gap-1.5">
-                  <span>• Mật khẩu:</span>
-                  <button type="button" id="toggleDetailPassBtn" onclick="App.toggleStudentPassReveal('${student.studentId}')" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 font-mono font-bold text-xs transition cursor-pointer" title="Bấm để xem hoặc ẩn mật khẩu học sinh">
-                    <span id="detailStudentPassValue" data-masked="true">••••••</span>
-                    <i id="detailStudentPassIcon" class="fa-solid fa-eye text-[11px] text-indigo-600"></i>
-                  </button>
-                  ${student.passwordChangedByStudent ? `
-                    <span class="text-[11px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 font-semibold inline-flex items-center gap-1" title="Học sinh đã đổi mật khẩu">
-                      <i class="fa-solid fa-check"></i>HS đã tự đổi mật khẩu
-                    </span>
-                  ` : ''}
+                  <span>• Tài khoản:</span>
+                  ${this.renderAccountStatusBadge('student', student.studentId)}
                 </span>
-                ${student.phone ? `<span>• SĐT: <strong class="text-slate-700">${student.phone}</strong></span>` : ''}
-                ${student.parentName ? `<span>• Phụ huynh: <strong class="text-slate-700">${student.parentName}</strong></span>` : ''}
+                <span>• Đăng nhập gần nhất: <strong class="text-slate-700">${this.escapeHtmlAttr(this.getAccountStatus('student', student.studentId).lastLoginText)}</strong></span>
+                <button type="button" id="detailIssuePassBtn" onclick="document.getElementById('studentDetailModal').remove(); App.confirmIssuePassword('student', '${this.jsId(student.studentId)}');" class="text-xs font-bold text-indigo-700 hover:underline cursor-pointer inline-flex items-center gap-1"><i class="fa-solid fa-key text-[10px]"></i>Cấp mật khẩu mới</button>
+                ${student.phone ? `<span>• SĐT: <strong class="text-slate-700">${this.escapeHtmlAttr(student.phone)}</strong></span>` : ''}
+                ${student.parentName ? `<span>• Phụ huynh: <strong class="text-slate-700">${this.escapeHtmlAttr(student.parentName)}</strong></span>` : ''}
               </p>
             </div>
           </div>
           <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <button type="button" onclick="document.getElementById('studentDetailModal').remove(); App.showEditStudentModal('${student.studentId}');" class="px-2.5 sm:px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-xl text-xs font-bold transition flex items-center gap-1.5 border border-indigo-200 cursor-pointer shadow-2xs whitespace-nowrap" title="Chỉnh sửa tài khoản & thông tin học sinh">
+            <button type="button" onclick="document.getElementById('studentDetailModal').remove(); App.showEditStudentModal('${this.jsId(student.studentId)}');" class="px-2.5 sm:px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-xl text-xs font-bold transition flex items-center gap-1.5 border border-indigo-200 cursor-pointer shadow-2xs whitespace-nowrap" title="Chỉnh sửa tài khoản & thông tin học sinh">
               <i class="fa-solid fa-user-pen"></i><span class="hidden sm:inline">Sửa thông tin</span><span class="sm:hidden">Sửa</span>
             </button>
             <button type="button" onclick="document.getElementById('studentDetailModal').remove()" class="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition cursor-pointer shrink-0" title="Đóng">
@@ -19496,19 +20425,19 @@ const App = {
                         <td class="px-4 py-3.5">
                           <div class="font-bold text-slate-900 flex flex-wrap items-center gap-1.5">
                             ${isHw ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">BTVN</span>' : ''}
-                            <span>${sub.examTitle}</span>
+                            <span>${this.escapeHtmlAttr(sub.examTitle)}</span>
                           </div>
-                          <div class="text-[10px] text-slate-400 font-mono">${sub.examId}${sub.isLate ? ' • Nộp muộn' : ''}</div>
+                          <div class="text-[10px] text-slate-400 font-mono">${this.escapeHtmlAttr(sub.examId)}${sub.isLate ? ' • Nộp muộn' : ''}</div>
                         </td>
-                        <td class="px-3 py-3.5 text-center font-bold text-indigo-700">Lần ${sub.attemptNumber || 1}</td>
+                        <td class="px-3 py-3.5 text-center font-bold text-indigo-700">Lần ${this.escapeHtmlAttr(sub.attemptNumber || 1)}</td>
                         <td class="px-3 py-3.5 text-center">
                           ${isHw ? `
                             <span class="text-slate-500 font-medium inline-flex items-center gap-1">
-                              <i class="fa-solid ${isPhotoHw ? 'fa-camera' : 'fa-pen-to-square'} text-emerald-600"></i>${isPhotoHw ? `${(sub.photoImages || sub.homeworkImages || []).length} ảnh` : 'BTVN'}
+                              <i class="fa-solid ${isPhotoHw ? 'fa-camera' : 'fa-pen-to-square'} text-emerald-600"></i>${isPhotoHw ? `${[].concat(sub.photoImages || sub.homeworkImages || []).length} ảnh` : 'BTVN'}
                             </span>
                           ` : ((sub.tabSwitches || 0) > 0 || (sub.screenshotCount || 0) > 0 ? `
                             <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-red-100 text-red-700 border border-red-200">
-                              <i class="fa-solid ${(sub.screenshotCount || 0) > 0 ? 'fa-camera' : 'fa-triangle-exclamation'} mr-1"></i>${sub.tabSwitches || sub.screenshotCount} lần${(sub.screenshotCount || 0) > 0 ? ` (${sub.screenshotCount} chụp)` : ''}
+                              <i class="fa-solid ${(sub.screenshotCount || 0) > 0 ? 'fa-camera' : 'fa-triangle-exclamation'} mr-1"></i>${this.escapeHtmlAttr(sub.tabSwitches || sub.screenshotCount)} lần${(sub.screenshotCount || 0) > 0 ? ` (${this.escapeHtmlAttr(sub.screenshotCount)} chụp)` : ''}
                             </span>
                           ` : `
                             <span class="text-emerald-600 font-medium inline-flex items-center gap-1">
@@ -19517,9 +20446,9 @@ const App = {
                           `)}
                         </td>
                         <td class="px-4 py-3.5 text-slate-500">${new Date(sub.submittedAt).toLocaleString('vi-VN')}</td>
-                        <td class="px-3 py-3.5 text-center font-mono">${isPhotoHw ? '--' : `${sub.scoreResult.part1.score}đ`}</td>
-                        <td class="px-3 py-3.5 text-center font-mono">${isPhotoHw ? '--' : `${sub.scoreResult.part2.score}đ`}</td>
-                        <td class="px-3 py-3.5 text-center font-mono">${isPhotoHw ? '--' : `${sub.scoreResult.part3.score}đ`}</td>
+                        <td class="px-3 py-3.5 text-center font-mono">${isPhotoHw ? '--' : `${this.escapeHtmlAttr(sub.scoreResult.part1.score)}đ`}</td>
+                        <td class="px-3 py-3.5 text-center font-mono">${isPhotoHw ? '--' : `${this.escapeHtmlAttr(sub.scoreResult.part2.score)}đ`}</td>
+                        <td class="px-3 py-3.5 text-center font-mono">${isPhotoHw ? '--' : `${this.escapeHtmlAttr(sub.scoreResult.part3.score)}đ`}</td>
                         <td class="px-3 py-3.5 text-center">
                           ${sub.pendingManualGrade ? `
                             <span class="inline-flex items-center px-2.5 py-0.5 rounded-full font-bold text-xs bg-amber-100 text-amber-800 border border-amber-200">
@@ -19532,7 +20461,7 @@ const App = {
                           `}
                         </td>
                         <td class="px-4 py-3.5 text-right">
-                          <button onclick="document.getElementById('studentDetailModal').remove(); App.viewSubmissionDetail('${sub.id}');" class="px-3 py-1.5 ${sub.pendingManualGrade ? 'bg-amber-600 hover:bg-amber-700' : 'bg-indigo-600 hover:bg-indigo-700'} text-white rounded-lg font-bold text-xs shadow-xs transition inline-flex items-center justify-center cursor-pointer">
+                          <button onclick="document.getElementById('studentDetailModal').remove(); App.viewSubmissionDetail('${this.jsId(sub.id)}');" class="px-3 py-1.5 ${sub.pendingManualGrade ? 'bg-amber-600 hover:bg-amber-700' : 'bg-indigo-600 hover:bg-indigo-700'} text-white rounded-lg font-bold text-xs shadow-xs transition inline-flex items-center justify-center cursor-pointer">
                             <i class="fa-solid ${sub.pendingManualGrade ? 'fa-pen-nib' : 'fa-file-lines'} mr-1.5"></i>${sub.pendingManualGrade ? 'Chấm BTVN' : 'Xem Bài Làm'}
                           </button>
                         </td>
@@ -19855,7 +20784,7 @@ const App = {
                   <label class="inline-flex items-center justify-between gap-1.5 px-3 py-2 rounded-xl bg-white border border-amber-200 cursor-pointer hover:border-amber-400 font-bold text-slate-800">
                     <span class="inline-flex items-center gap-1.5 truncate">
                       <input type="checkbox" name="newHwClassPick" data-grade="${cg.grade}" value="${this.escapeHtmlAttr(cg.name)}" onchange="App.syncHwGradeFromCheckedClass()" ${isChecked ? 'checked' : ''} class="rounded text-amber-600">
-                      <span class="truncate">${cg.name}</span>
+                      <span class="truncate">${this.escapeHtmlAttr(cg.name)}</span>
                     </span>
                     <span class="text-[10px] font-mono text-slate-400 shrink-0">${cg.studentCount} HS</span>
                   </label>
@@ -19870,9 +20799,9 @@ const App = {
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
               ${this.state.students.map(s => `
                 <label class="flex items-center space-x-2 text-xs bg-white px-2.5 py-1.5 rounded-lg border border-slate-200 cursor-pointer hover:border-indigo-300">
-                  <input type="checkbox" name="newHwStudentPick" value="${s.studentId}" ${initStudents.has(s.studentId) ? 'checked' : ''} class="rounded text-indigo-600">
-                  <span class="truncate font-semibold text-slate-700">${s.fullName}</span>
-                  <span class="text-[10px] font-mono text-slate-400">(K${this.getStudentGrade(s)} • ${s.className || '12'})</span>
+                  <input type="checkbox" name="newHwStudentPick" value="${this.escapeHtmlAttr(s.studentId)}" ${initStudents.has(s.studentId) ? 'checked' : ''} class="rounded text-indigo-600">
+                  <span class="truncate font-semibold text-slate-700">${this.escapeHtmlAttr(s.fullName)}</span>
+                  <span class="text-[10px] font-mono text-slate-400">(K${this.getStudentGrade(s)} • ${this.escapeHtmlAttr(s.className || '12')})</span>
                 </label>
               `).join('')}
             </div>
@@ -21399,10 +22328,10 @@ const App = {
               ${distinctClasses.length > 1 ? `
                 <select onchange="App.state.hwSubModalClassFilter=this.value; App.showHomeworkSubmissionsModal('${hw.id}', true);" class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 font-bold text-slate-700 outline-none cursor-pointer">
                   <option value="ALL" ${cFilter === 'ALL' ? 'selected' : ''}>Tất cả lớp (${distinctClasses.length})</option>
-                  ${distinctClasses.map(c => `<option value="${this.escapeHtmlAttr(c)}" ${this.isSameClassName(cFilter, c) ? 'selected' : ''}>Lớp ${c}</option>`).join('')}
+                  ${distinctClasses.map(c => `<option value="${this.escapeHtmlAttr(c)}" ${this.isSameClassName(cFilter, c) ? 'selected' : ''}>Lớp ${this.escapeHtmlAttr(c)}</option>`).join('')}
                 </select>
               ` : ''}
-              <button type="button" onclick="App.copyMissingHwStudentsList('${hw.id}', '${this.escapeHtmlAttr(cFilter)}')" class="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-2xs">
+              <button type="button" onclick="App.copyMissingHwStudentsList('${hw.id}', '${this.jsId(cFilter)}')" class="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-2xs">
                 <i class="fa-regular fa-copy"></i><span>Sao chép DS chưa nộp (Zalo)</span>
               </button>
             </div>
@@ -21430,11 +22359,11 @@ const App = {
                     ${filteredRows.map(({ student, sub }) => `
                       <tr class="hover:bg-slate-50/80 transition">
                         <td class="px-4 py-3">
-                          <div class="font-bold text-slate-900">${student.fullName}</div>
-                          <div class="text-[11px] font-mono text-indigo-600">${student.studentId}${student.phone ? ` • <span class="text-slate-500">${student.phone}</span>` : ''}</div>
+                          <div class="font-bold text-slate-900">${this.escapeHtmlAttr(student.fullName)}</div>
+                          <div class="text-[11px] font-mono text-indigo-600">${this.escapeHtmlAttr(student.studentId)}${student.phone ? ` • <span class="text-slate-500">${this.escapeHtmlAttr(student.phone)}</span>` : ''}</div>
                         </td>
                         <td class="px-3 py-3 text-center whitespace-nowrap">
-                          <span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 font-bold">${student.className || `K${hw.grade || 12}`}</span>
+                          <span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 font-bold">${this.escapeHtmlAttr(student.className || `K${hw.grade || 12}`)}</span>
                         </td>
                         <td class="px-3 py-3 text-center whitespace-nowrap">
                           ${!sub ? `
@@ -21444,7 +22373,7 @@ const App = {
                               <div class="inline-flex items-center gap-1 font-bold ${sub.isLate ? 'text-amber-700' : 'text-emerald-700'}">
                                 <i class="fa-solid fa-circle-check"></i>
                                 <span>${sub.isLate ? 'Nộp muộn' : 'Đúng hạn'}</span>
-                                ${sub.hwMode === 'photo' ? `<span class="text-slate-500 font-mono">(${(sub.photoImages || sub.homeworkImages || []).length} ảnh)</span>` : ''}
+                                ${sub.hwMode === 'photo' ? `<span class="text-slate-500 font-mono">(${[].concat(sub.photoImages || sub.homeworkImages || []).length} ảnh)</span>` : ''}
                               </div>
                               <div class="text-[10px] text-slate-400">${new Date(sub.submittedAt).toLocaleString('vi-VN')}</div>
                             </div>
@@ -21456,15 +22385,15 @@ const App = {
                               ? '<span class="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 font-bold whitespace-nowrap">Chờ chấm điểm</span>'
                               : `
                                 <div>
-                                  <span class="font-mono font-extrabold text-indigo-700 text-sm whitespace-nowrap">${sub.scoreResult.totalScore}/${sub.scoreResult.maxTotal || hw.maxScore || 10}đ</span>
-                                  ${sub.teacherComment ? `<div class="text-[11px] text-slate-500 truncate max-w-[200px] mx-auto" title="${this.escapeHtmlAttr(sub.teacherComment)}">${sub.teacherComment}</div>` : ''}
+                                  <span class="font-mono font-extrabold text-indigo-700 text-sm whitespace-nowrap">${this.escapeHtmlAttr(sub.scoreResult.totalScore)}/${this.escapeHtmlAttr(sub.scoreResult.maxTotal || hw.maxScore || 10)}đ</span>
+                                  ${sub.teacherComment ? `<div class="text-[11px] text-slate-500 truncate max-w-[200px] mx-auto" title="${this.escapeHtmlAttr(sub.teacherComment)}">${this.escapeHtmlAttr(sub.teacherComment)}</div>` : ''}
                                 </div>
                               `
                           )}
                         </td>
                         <td class="px-4 py-3 text-right whitespace-nowrap">
                           ${sub ? `
-                            <button type="button" onclick="${sub.hwMode === 'photo' ? `App.showGradePhotoHomeworkModal('${sub.id}')` : `document.getElementById('hwSubmissionsModal')?.remove(); App.viewSubmissionDetail('${sub.id}')`}" class="px-3 py-1.5 rounded-xl font-bold inline-flex items-center gap-1.5 cursor-pointer transition ${sub.pendingManualGrade ? 'bg-amber-500 hover:bg-amber-600 text-white shadow-2xs' : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200'}">
+                            <button type="button" onclick="${sub.hwMode === 'photo' ? `App.showGradePhotoHomeworkModal('${this.jsId(sub.id)}')` : `document.getElementById('hwSubmissionsModal')?.remove(); App.viewSubmissionDetail('${this.jsId(sub.id)}')`}" class="px-3 py-1.5 rounded-xl font-bold inline-flex items-center gap-1.5 cursor-pointer transition ${sub.pendingManualGrade ? 'bg-amber-500 hover:bg-amber-600 text-white shadow-2xs' : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200'}">
                               <i class="fa-solid ${sub.pendingManualGrade ? 'fa-pen-nib' : 'fa-eye'}"></i>
                               <span>${sub.pendingManualGrade ? 'Chấm ngay' : (sub.hwMode === 'photo' ? 'Xem / Sửa điểm' : 'Chi tiết')}</span>
                             </button>
@@ -21528,9 +22457,9 @@ const App = {
     const curScore = (!sub.pendingManualGrade && sub.teacherScore !== null && sub.teacherScore !== undefined)
       ? sub.teacherScore
       : '';
-    const images = Array.isArray(sub.photoImages) && sub.photoImages.length
+    const images = this.onlySafeImages(Array.isArray(sub.photoImages) && sub.photoImages.length
       ? sub.photoImages
-      : (Array.isArray(sub.homeworkImages) ? sub.homeworkImages : []);
+      : sub.homeworkImages);
     const quickChips = [
       'Trình bày sạch đẹp, lập luận chặt chẽ!',
       'Làm bài tốt, chú ý ghi đầy đủ điều kiện xác định.',
@@ -21550,10 +22479,10 @@ const App = {
           <div class="min-w-0">
             <h3 class="font-extrabold text-slate-900 text-sm sm:text-base flex items-center gap-2">
               <i class="fa-solid fa-pen-nib text-amber-600"></i>
-              <span>Chấm Bài Tập Về Nhà: ${sub.studentName} (${sub.studentId})</span>
+              <span>Chấm Bài Tập Về Nhà: ${this.escapeHtmlAttr(sub.studentName)} (${this.escapeHtmlAttr(sub.studentId)})</span>
             </h3>
             <p class="text-xs text-slate-500 mt-0.5 truncate">
-              Lớp <strong>${sub.studentClass || sub.className || ''}</strong> • ${hw.title} • Nộp lúc ${new Date(sub.submittedAt).toLocaleString('vi-VN')} ${sub.isLate ? '<strong class="text-rose-600">(Nộp muộn)</strong>' : '<strong class="text-emerald-600">(Đúng hạn)</strong>'}
+              Lớp <strong>${this.escapeHtmlAttr(sub.studentClass || sub.className || '')}</strong> • ${this.escapeHtmlAttr(hw.title)} • Nộp lúc ${new Date(sub.submittedAt).toLocaleString('vi-VN')} ${sub.isLate ? '<strong class="text-rose-600">(Nộp muộn)</strong>' : '<strong class="text-emerald-600">(Đúng hạn)</strong>'}
             </p>
           </div>
           <button type="button" onclick="document.getElementById('gradePhotoHwModal')?.remove()" class="w-8 h-8 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-700 flex items-center justify-center cursor-pointer shrink-0">
@@ -21573,7 +22502,7 @@ const App = {
 
             ${sub.studentNote ? `
               <div class="p-3 rounded-xl bg-indigo-50/60 border border-indigo-100 text-slate-700">
-                <span class="font-bold text-indigo-800"><i class="fa-regular fa-comment-dots mr-1"></i>Lời nhắn của HS:</span> ${sub.studentNote}
+                <span class="font-bold text-indigo-800"><i class="fa-regular fa-comment-dots mr-1"></i>Lời nhắn của HS:</span> ${this.escapeHtmlAttr(sub.studentNote)}
               </div>
             ` : ''}
 
@@ -21597,11 +22526,11 @@ const App = {
           </div>
 
           <!-- Cột phải: Chấm điểm & Nhận xét -->
-          <form id="gradePhotoHwForm" onsubmit="event.preventDefault(); App.savePhotoHomeworkGrade('${sub.id}');" class="lg:col-span-5 bg-slate-50 rounded-2xl p-4 border border-slate-200 flex flex-col justify-between space-y-4">
+          <form id="gradePhotoHwForm" onsubmit="event.preventDefault(); App.savePhotoHomeworkGrade('${this.jsId(sub.id)}');" class="lg:col-span-5 bg-slate-50 rounded-2xl p-4 border border-slate-200 flex flex-col justify-between space-y-4">
             <div class="space-y-3.5">
               <div>
                 <label class="block font-extrabold text-slate-800 mb-1">Điểm số (Thang ${maxScore} điểm) *</label>
-                <input type="number" id="gradePhotoScoreInput" required min="0" max="${maxScore}" step="0.25" value="${curScore}" placeholder="VD: ${maxScore}" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white font-mono font-extrabold text-lg text-indigo-700 focus:border-indigo-600 outline-none">
+                <input type="number" id="gradePhotoScoreInput" required min="0" max="${maxScore}" step="0.25" value="${this.escapeHtmlAttr(curScore)}" placeholder="VD: ${maxScore}" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white font-mono font-extrabold text-lg text-indigo-700 focus:border-indigo-600 outline-none">
                 <div class="flex flex-wrap gap-1.5 mt-2">
                   ${[1, 0.9, 0.85, 0.8, 0.7, 0.5].map(r => {
                     const v = +(maxScore * r).toFixed(2);
@@ -21612,7 +22541,7 @@ const App = {
 
               <div>
                 <label class="block font-extrabold text-slate-800 mb-1">Nhận xét / Chữa bài cho học sinh</label>
-                <textarea id="gradePhotoCommentInput" rows="4" placeholder="Nhập nhận xét ưu điểm, lỗi sai cần sửa cho học sinh..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-800 focus:border-indigo-600 outline-none">${sub.teacherComment || ''}</textarea>
+                <textarea id="gradePhotoCommentInput" rows="4" placeholder="Nhập nhận xét ưu điểm, lỗi sai cần sửa cho học sinh..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-800 focus:border-indigo-600 outline-none">${this.escapeHtmlAttr(sub.teacherComment || '')}</textarea>
                 <div class="flex flex-wrap gap-1.5 mt-2">
                   ${quickChips.map(chip => `
                     <button type="button" onclick="const ta=document.getElementById('gradePhotoCommentInput'); ta.value = ta.value ? (ta.value + ' ' + '${chip}') : '${chip}';" class="px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-50 border border-slate-200 text-[11px] font-semibold text-slate-600 text-left cursor-pointer">
@@ -21689,126 +22618,115 @@ const App = {
   },
 
   // --- CÀI ĐẶT HỒ SƠ GIÁO VIÊN, ĐỔI MẬT KHẨU & QUẢN LÝ NHIỀU TÀI KHOẢN QUẢN TRỊ ---
-  handleAdminProfileSave(prefix = 'inline') {
-    const fullName = (document.getElementById(`${prefix}AdminFullName`)?.value || '').trim();
-    const username = (document.getElementById(`${prefix}AdminUsername`)?.value || '').trim().toUpperCase();
-    if (!fullName || !username) {
-      this.notify('Vui lòng nhập đầy đủ Tên hiển thị và Tên đăng nhập của Giáo viên!', 'warning', 'Thiếu thông tin bắt buộc');
-      return false;
-    }
-
-    const currentLoggedUser = (this.state.currentUser && this.state.currentUser.role === 'admin')
-      ? String(this.state.currentUser.username || '').toUpperCase()
-      : String((this.state.admin && this.state.admin.username) || 'ADMIN').toUpperCase();
-
-    // Kiểm tra trùng username với admin khác
-    if (username !== currentLoggedUser) {
-      const collision = (this.state.admins || []).some(a => String(a.username || '').toUpperCase() === username && String(a.username || '').toUpperCase() !== currentLoggedUser);
-      if (collision) {
-        this.notify(`Tên đăng nhập ${username} đã tồn tại trong hệ thống. Vui lòng chọn tên khác!`, 'error', 'Trùng tên đăng nhập');
-        return false;
-      }
-    }
-
-    const updatedAdmin = {
-      ...(this.state.admin || INITIAL_SEED_DATA.admin),
-      fullName,
-      username,
-      role: 'admin',
-      email: this.ADMIN_RECOVERY_EMAIL
-    };
-
-    this.state.admin = updatedAdmin;
-    if (Array.isArray(this.state.admins)) {
-      const idx = this.state.admins.findIndex(a => String(a.username || '').toUpperCase() === currentLoggedUser);
-      if (idx !== -1) {
-        this.state.admins[idx] = { ...this.state.admins[idx], ...updatedAdmin };
-      } else {
-        this.state.admins.push(updatedAdmin);
-      }
-    } else {
-      this.state.admins = [updatedAdmin];
-    }
-
-    if (this.state.currentUser && this.state.currentUser.role === 'admin') {
-      this.state.currentUser = { ...this.state.currentUser, ...updatedAdmin };
-      this.saveSessionUser(this.state.currentUser);
-    }
-
-    if (!this.state.settings) this.state.settings = {};
-    this.state.settings.admins = this.state.admins;
-
+  // Đổi tên hiển thị. Tên đăng nhập không đổi được vì mật khẩu trên máy chủ gắn với tên đó, đổi là mất đường đăng nhập.
+  saveAdminFullName(fullName) {
+    const me = this.state.currentUser;
+    if (!me || me.role !== 'admin') return false;
+    const updated = { ...(this.findAdminAccount(me.username) || me), fullName, role: 'admin' };
+    updated.email = updated.email || this.ADMIN_RECOVERY_EMAIL;
+    const key = String(me.username || '').trim().toUpperCase();
+    const others = (this.state.admins || []).some(a => String(a.username || '').trim().toUpperCase() === key);
+    this.state.admins = others
+      ? this.state.admins.map(a => (String(a.username || '').trim().toUpperCase() === key ? updated : a))
+      : [...(this.state.admins || []), updated];
+    this.state.admin = updated;
+    this.state.currentUser = { ...me, ...updated };
+    this.saveSessionUser(this.state.currentUser);
     this.saveData({ markAdminDirty: true });
-    this.render();
-    this.notify(`Đã cập nhật hồ sơ Giáo viên: ${fullName} (Tài khoản: ${username}).`, 'success', 'Cập nhật hồ sơ thành công');
     return true;
   },
 
-  handleAdminPasswordSave(prefix = 'inline') {
-    const oldPass = document.getElementById(`${prefix}AdminOldPass`)?.value || '';
-    const newPass = document.getElementById(`${prefix}AdminNewPass`)?.value || '';
-    const confirmPass = document.getElementById(`${prefix}AdminConfirmPass`)?.value || '';
-
-    const currentLoggedUser = (this.state.currentUser && this.state.currentUser.role === 'admin')
-      ? String(this.state.currentUser.username || '').toUpperCase()
-      : String((this.state.admin && this.state.admin.username) || 'ADMIN').toUpperCase();
-
-    const currentAdminAcc = (this.state.admins || []).find(a => String(a.username || '').toUpperCase() === currentLoggedUser) || this.state.admin || INITIAL_SEED_DATA.admin;
-    const currentPass = currentAdminAcc.password || INITIAL_SEED_DATA.admin.password;
-
-    if (oldPass !== currentPass) {
-      this.notify('Mật khẩu hiện tại không chính xác! Nếu quên mật khẩu, hãy dùng nút gửi link đặt lại mật khẩu về email.', 'error', 'Sai mật khẩu hiện tại');
+  handleAdminProfileSave(prefix = 'inline') {
+    const fullName = (document.getElementById(`${prefix}AdminFullName`)?.value || '').trim();
+    if (!fullName) {
+      this.notify('Vui lòng nhập Tên hiển thị của Giáo viên!', 'warning', 'Thiếu thông tin bắt buộc');
       return false;
     }
-    if (newPass.trim().length < 3) {
-      this.notify('Mật khẩu mới cần có ít nhất 3 ký tự!', 'warning', 'Mật khẩu quá ngắn');
+    if (!this.saveAdminFullName(fullName)) return false;
+    this.render();
+    this.notify(`Đã cập nhật tên hiển thị: ${fullName}.`, 'success', 'Cập nhật hồ sơ thành công');
+    return true;
+  },
+
+  // Đổi mật khẩu của chính Giáo viên đang đăng nhập, đọc từ ba ô {prefix}AdminOldPass / NewPass / ConfirmPass
+  async changeMyAdminPassword(prefix) {
+    const username = this.state.currentUser?.username || '';
+    const oldEl = document.getElementById(`${prefix}AdminOldPass`);
+    const oldPass = oldEl?.value || '';
+    const newPass = document.getElementById(`${prefix}AdminNewPass`)?.value || '';
+    const confirmPass = document.getElementById(`${prefix}AdminConfirmPass`)?.value || '';
+    if (!oldPass || !newPass) {
+      this.notify('Vui lòng nhập mật khẩu đang dùng và mật khẩu mới.', 'warning', 'Thiếu thông tin');
       return false;
     }
     if (newPass !== confirmPass) {
       this.notify('Mật khẩu xác nhận không khớp với mật khẩu mới!', 'error', 'Mật khẩu không khớp');
       return false;
     }
-
-    const updated = {
-      ...currentAdminAcc,
-      password: newPass,
-      passwordChangedAt: new Date().toISOString(),
-      role: 'admin',
-      email: currentAdminAcc.email || this.ADMIN_RECOVERY_EMAIL
-    };
-
-    if (Array.isArray(this.state.admins)) {
-      const idx = this.state.admins.findIndex(a => String(a.username || '').toUpperCase() === currentLoggedUser);
-      if (idx !== -1) {
-        this.state.admins[idx] = updated;
+    if (!this.checkNewPassword('admin', username, newPass)) return false;
+    return this.withLoginBusy(oldEl, async () => {
+      const r = await KT.changePassword(oldPass, newPass);
+      if (!r.ok) {
+        this.notify(KT.errorText(r), r.error === 'wrong' ? 'error' : 'warning', 'Chưa đổi được mật khẩu');
+        return false;
       }
-      if (idx === 0 || !this.state.admin || String(this.state.admin.username || '').toUpperCase() === currentLoggedUser) {
-        this.state.admin = updated;
-      }
-    } else {
-      this.state.admin = updated;
-      this.state.admins = [updated];
-    }
+      this.markPasswordSet('admin', username);
+      this.state.adminMustChangePassword = false;
+      if (typeof document !== 'undefined') document.getElementById('forceAdminPasswordBox')?.remove();
+      return true;
+    }, 'Đang lưu...');
+  },
 
-    if (this.state.currentUser && this.state.currentUser.role === 'admin') {
-      this.state.currentUser = { ...this.state.currentUser, ...updated };
-      this.saveSessionUser(this.state.currentUser);
-    }
-
-    if (!this.state.settings) this.state.settings = {};
-    this.state.settings.admins = this.state.admins;
-
-    this.saveData({ markAdminDirty: true });
+  async handleAdminPasswordSave(prefix = 'inline') {
+    if (!(await this.changeMyAdminPassword(prefix))) return false;
     this.render();
-    this.notify('Đã đổi mật khẩu Giáo viên thành công! Vui lòng sử dụng mật khẩu mới cho lần đăng nhập tiếp theo.', 'success', 'Đổi mật khẩu thành công');
+    this.notify('Đã đổi mật khẩu. Từ lần đăng nhập sau Thầy/Cô dùng mật khẩu mới.', 'success', 'Đổi mật khẩu thành công');
     return true;
+  },
+
+  // Mật khẩu Giáo viên còn yếu: hộp thoại bắt buộc, chỉ có hai lối là đổi mật khẩu hoặc đăng xuất.
+  // Mã hộp không kết thúc bằng "Modal" để phím Esc, nút quay lại và bấm ra ngoài không đóng được.
+  enforceAdminPasswordChange() {
+    const user = this.state.currentUser;
+    if (!user || user.role !== 'admin') return;
+    if (this.getAccountStatus('admin', user.username).key === 'weak') this.state.adminMustChangePassword = true;
+    if (!this.state.adminMustChangePassword || typeof document === 'undefined' || !document.body) return;
+    if (document.getElementById('forceAdminPasswordBox')) return;
+    const field = (id, label, auto) => `
+          <div>
+            <label for="${id}" class="block text-xs font-bold text-slate-700 mb-1">${label}</label>
+            <input type="password" id="${id}" required autocomplete="${auto}" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm focus:border-indigo-600 outline-none">
+          </div>`;
+    const box = document.createElement('div');
+    box.id = 'forceAdminPasswordBox';
+    box.className = 'fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm overflow-y-auto';
+    box.style.zIndex = '85';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.innerHTML = `
+      <form onsubmit="event.preventDefault(); App.handleAdminPasswordSave('force');" class="bg-white rounded-2xl p-4 sm:p-5 max-w-md w-full shadow-2xl border border-slate-200 space-y-3">
+        <div>
+          <h3 class="text-sm sm:text-base font-extrabold text-slate-900">Cần đổi mật khẩu trước khi dùng tiếp</h3>
+          <p class="text-xs text-slate-600 mt-1">Mật khẩu của tài khoản ${this.escapeHtmlAttr(user.username || '')} quá dễ đoán. Tài khoản này xem và sửa được dữ liệu của mọi học sinh nên cần mật khẩu từ 8 ký tự, có cả chữ và số.</p>
+        </div>
+        ${field('forceAdminOldPass', 'Mật khẩu đang dùng', 'current-password')}
+        ${field('forceAdminNewPass', 'Mật khẩu mới', 'new-password')}
+        ${field('forceAdminConfirmPass', 'Nhập lại mật khẩu mới', 'new-password')}
+        <div class="flex gap-2 pt-1">
+          <button type="button" onclick="App.logout()" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-semibold text-xs transition cursor-pointer shrink-0">Đăng xuất</button>
+          <button type="submit" class="flex-1 py-2.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs transition cursor-pointer">Đổi mật khẩu</button>
+        </div>
+      </form>
+    `;
+    document.body.appendChild(box);
+    document.getElementById('forceAdminOldPass')?.focus?.();
   },
 
   getAdminAccounts() {
     if (Array.isArray(this.state.admins) && this.state.admins.length > 0) {
       return this.state.admins;
     }
-    return [this.state.admin || INITIAL_SEED_DATA.admin];
+    return this.state.admin && this.state.admin.username ? [this.state.admin] : [];
   },
 
   showAddAdminModal() {
@@ -21847,8 +22765,8 @@ const App = {
               <input type="text" id="newAdminUsername" required placeholder="VD: GIAOVIEN1" autocapitalize="characters" spellcheck="false" oninput="App.forceUppercaseInput(this)" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono font-bold text-indigo-700 text-xs input-uppercase focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
             </div>
             <div>
-              <label class="block text-xs font-bold text-slate-700 mb-1">Mật khẩu cấp *</label>
-              <input type="text" id="newAdminPassword" required value="123456" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-slate-800 text-xs focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
+              <label class="block text-xs font-bold text-slate-700 mb-1">Mật khẩu cấp</label>
+              <input type="text" id="newAdminPassword" autocomplete="off" spellcheck="false" placeholder="Để trống: máy tự tạo" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-slate-800 text-xs focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
             </div>
           </div>
 
@@ -21875,24 +22793,21 @@ const App = {
     this.openModalElement(modal);
   },
 
-  handleAddAdminSubmit() {
+  async handleAddAdminSubmit() {
     const fullName = (document.getElementById('newAdminFullName')?.value || '').trim();
     const rawUser = (document.getElementById('newAdminUsername')?.value || '').trim().toUpperCase();
-    const password = (document.getElementById('newAdminPassword')?.value || '').trim();
+    const pass = (document.getElementById('newAdminPassword')?.value || '').trim();
     const email = (document.getElementById('newAdminEmail')?.value || '').trim();
 
-    if (!fullName || !rawUser || !password) {
-      this.notify('Vui lòng điền đầy đủ Họ tên, Tên đăng nhập và Mật khẩu!', 'warning', 'Thiếu thông tin');
+    if (!fullName || !rawUser) {
+      this.notify('Vui lòng điền đầy đủ Họ tên và Tên đăng nhập!', 'warning', 'Thiếu thông tin');
       return false;
     }
     if (rawUser.length < 3) {
       this.notify('Tên đăng nhập phải có ít nhất 3 ký tự!', 'warning', 'Tên đăng nhập quá ngắn');
       return false;
     }
-    if (password.length < 3) {
-      this.notify('Mật khẩu phải có ít nhất 3 ký tự!', 'warning', 'Mật khẩu quá ngắn');
-      return false;
-    }
+    if (pass && !this.checkNewPassword('admin', rawUser, pass)) return false;
 
     const admins = this.getAdminAccounts();
     const duplicate = admins.some(a => String(a.username || '').toUpperCase() === rawUser);
@@ -21901,28 +22816,25 @@ const App = {
       return false;
     }
 
-    const newAcc = {
+    this.state.admins = [...admins, {
       id: 'admin_' + Date.now(),
       fullName,
       username: rawUser,
-      password,
       email: email || this.ADMIN_RECOVERY_EMAIL,
       role: 'admin',
       createdAt: new Date().toISOString()
-    };
-
-    if (!Array.isArray(this.state.admins)) {
-      this.state.admins = [this.state.admin || INITIAL_SEED_DATA.admin];
-    }
-    this.state.admins.push(newAcc);
-    if (!this.state.settings) this.state.settings = {};
-    this.state.settings.admins = this.state.admins;
-
+    }];
     this.saveData({ markAdminDirty: true });
     document.getElementById('addAdminModal')?.remove();
     this.render();
-    this.notify(`Đã thêm tài khoản Quản trị mới: ${fullName} (${rawUser})!`, 'success', 'Thêm quản trị viên thành công');
-    return true;
+    if (!pass) return this.issueNewPassword('admin', rawUser, fullName);
+    const r = await this.setAccountPassword('admin', rawUser, pass);
+    if (r.ok) {
+      this.notify(`Đã thêm tài khoản Quản trị mới: ${fullName} (${rawUser})!`, 'success', 'Thêm quản trị viên thành công');
+    } else {
+      this.notify(`Đã thêm ${fullName} (${rawUser}) nhưng chưa đặt được mật khẩu.\n${KT.errorText(r)}\nBấm "Đổi MK" ở tài khoản này để thử lại.`, 'warning', 'Chưa đặt được mật khẩu');
+    }
+    return r.ok;
   },
 
   deleteAdminAccount(username) {
@@ -21962,8 +22874,13 @@ const App = {
 
   showChangeAdminPassModal(username) {
     const targetUser = String(username || '').trim().toUpperCase();
-    const target = (this.state.admins || []).find(a => String(a.username || '').toUpperCase() === targetUser) || (targetUser === 'ADMIN' ? this.state.admin : null);
+    const target = this.findAdminAccount(targetUser);
     if (!target) return;
+    // Tài khoản của chính mình phải nhập mật khẩu đang dùng
+    if (targetUser === String(this.state.currentUser?.username || '').trim().toUpperCase()) {
+      this.showAdminProfileModal();
+      return;
+    }
 
     const existing = document.getElementById('changeAdminPassModal');
     if (existing) existing.remove();
@@ -21990,8 +22907,8 @@ const App = {
 
         <form onsubmit="event.preventDefault(); App.handleChangeAdminPassSubmit('${targetUser}');" class="p-4 sm:p-6 space-y-4 text-sm">
           <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1">Mật khẩu mới *</label>
-            <input type="text" id="targetAdminNewPass" required placeholder="Nhập ít nhất 3 ký tự" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-xs focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
+            <label class="block text-xs font-bold text-slate-700 mb-1">Mật khẩu mới (từ 8 ký tự)</label>
+            <input type="text" id="targetAdminNewPass" autocomplete="off" spellcheck="false" placeholder="Để trống: máy tự tạo" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-xs focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none">
           </div>
 
           <div class="pt-3 border-t border-slate-200 flex justify-end space-x-2.5">
@@ -22008,47 +22925,34 @@ const App = {
     this.openModalElement(modal);
   },
 
-  handleChangeAdminPassSubmit(username) {
+  async handleChangeAdminPassSubmit(username) {
     const targetUser = String(username || '').trim().toUpperCase();
-    const newPass = (document.getElementById('targetAdminNewPass')?.value || '').trim();
-    if (!newPass || newPass.length < 3) {
-      this.notify('Mật khẩu mới phải có ít nhất 3 ký tự!', 'warning', 'Mật khẩu không hợp lệ');
-      return false;
-    }
-
-    const idx = (this.state.admins || []).findIndex(a => String(a.username || '').toUpperCase() === targetUser);
-    if (idx !== -1) {
-      this.state.admins[idx].password = newPass;
-      this.state.admins[idx].passwordChangedAt = new Date().toISOString();
-      if (idx === 0 || String(this.state.admin?.username || '').toUpperCase() === targetUser) {
-        this.state.admin.password = newPass;
-        this.state.admin.passwordChangedAt = new Date().toISOString();
+    const target = this.findAdminAccount(targetUser);
+    if (!target) return false;
+    const passEl = document.getElementById('targetAdminNewPass');
+    const newPass = (passEl?.value || '').trim();
+    if (newPass && !this.checkNewPassword('admin', targetUser, newPass)) return false;
+    return this.withLoginBusy(passEl, async () => {
+      if (!newPass) {
+        document.getElementById('changeAdminPassModal')?.remove();
+        return this.issueNewPassword('admin', targetUser, target.fullName || '');
       }
-    } else if (targetUser === 'ADMIN' && this.state.admin) {
-      this.state.admin.password = newPass;
-      this.state.admin.passwordChangedAt = new Date().toISOString();
-      if (!this.state.admins) this.state.admins = [this.state.admin];
-    }
-
-    if (String(this.state.currentUser?.username || '').toUpperCase() === targetUser) {
-      this.state.currentUser.password = newPass;
-      this.saveSessionUser(this.state.currentUser);
-    }
-
-    if (!this.state.settings) this.state.settings = {};
-    this.state.settings.admins = this.state.admins;
-
-    this.saveData({ markAdminDirty: true });
-    document.getElementById('changeAdminPassModal')?.remove();
-    this.render();
-    this.notify(`Đã cập nhật mật khẩu mới cho tài khoản ${targetUser}!`, 'success', 'Đổi mật khẩu thành công');
-    return true;
+      const r = await this.setAccountPassword('admin', targetUser, newPass);
+      if (!r.ok) {
+        this.notify(KT.errorText(r), 'warning', 'Chưa đổi được mật khẩu');
+        return false;
+      }
+      document.getElementById('changeAdminPassModal')?.remove();
+      this.render();
+      this.notify(`Đã đặt mật khẩu mới cho tài khoản ${targetUser}. Người dùng tài khoản này phải đăng nhập lại.`, 'success', 'Đổi mật khẩu thành công');
+      return true;
+    }, 'Đang lưu...');
   },
 
   showAdminProfileModal() {
     const existing = document.getElementById('adminProfileModal');
     if (existing) existing.remove();
-    const adminAcc = this.state.admin || INITIAL_SEED_DATA.admin;
+    const adminAcc = this.state.admin || this.state.currentUser || {};
 
     const modal = document.createElement('div');
     modal.id = 'adminProfileModal';
@@ -22062,7 +22966,7 @@ const App = {
             </div>
             <div class="min-w-0">
               <h3 class="font-extrabold text-sm sm:text-base text-slate-900">Hồ Sơ &amp; Mật Khẩu Giáo Viên</h3>
-              <p class="text-xs text-slate-500 mt-0.5">Đổi tên hiển thị, tài khoản đăng nhập hoặc mật khẩu quản trị</p>
+              <p class="text-xs text-slate-500 mt-0.5">Đổi tên hiển thị hoặc mật khẩu quản trị</p>
             </div>
           </div>
           <button onclick="document.getElementById('adminProfileModal').remove()" class="text-slate-400 hover:text-slate-600 cursor-pointer w-8 h-8 rounded-full flex items-center justify-center hover:bg-slate-100 transition shrink-0">
@@ -22077,16 +22981,9 @@ const App = {
               <input type="text" id="modalAdminFullName" required value="${adminAcc.fullName || 'Thầy Huỳnh Thanh Chí'}" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-bold text-slate-800 text-xs focus:border-indigo-600 outline-none">
             </div>
             <div>
-              <label class="block text-xs font-bold text-slate-700 mb-1">Tên đăng nhập (Username — IN HOA) *</label>
-              <input type="text" id="modalAdminUsername" required value="${String(adminAcc.username || 'ADMIN').toUpperCase()}" autocapitalize="characters" spellcheck="false" oninput="App.forceUppercaseInput(this)" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono font-bold text-indigo-700 text-xs focus:border-indigo-600 outline-none input-uppercase">
+              <label class="block text-xs font-bold text-slate-700 mb-1">Tên đăng nhập</label>
+              <input type="text" id="modalAdminUsername" readonly value="${String(adminAcc.username || '').toUpperCase()}" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-100 font-mono font-bold text-slate-600 text-xs outline-none">
             </div>
-          </div>
-
-          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span class="text-slate-600 min-w-0"><i class="fa-solid fa-envelope text-emerald-600 mr-1.5"></i>Email khôi phục mật khẩu: <strong class="font-mono text-slate-900 break-all">${this.ADMIN_RECOVERY_EMAIL}</strong></span>
-            <button type="button" onclick="document.getElementById('adminProfileModal')?.remove(); App.requestAdminPasswordReset();" class="text-indigo-600 hover:text-indigo-800 font-bold hover:underline cursor-pointer shrink-0">
-              Gửi link đặt lại MK
-            </button>
           </div>
 
           <div class="pt-2 border-t border-slate-100 space-y-3">
@@ -22096,16 +22993,16 @@ const App = {
             </div>
             <div>
               <label class="block text-xs font-semibold text-slate-600 mb-1">Mật khẩu hiện tại</label>
-              <input type="password" id="modalAdminOldPass" placeholder="Nhập mật khẩu hiện tại nếu muốn đổi mật khẩu" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-mono focus:border-indigo-600 outline-none">
+              <input type="password" id="modalAdminOldPass" autocomplete="current-password" placeholder="Nhập mật khẩu hiện tại nếu muốn đổi mật khẩu" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-mono focus:border-indigo-600 outline-none">
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label class="block text-xs font-semibold text-slate-600 mb-1">Mật khẩu mới</label>
-                <input type="password" id="modalAdminNewPass" placeholder="Ít nhất 3 ký tự" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-mono focus:border-indigo-600 outline-none">
+                <input type="password" id="modalAdminNewPass" autocomplete="new-password" placeholder="Ít nhất 8 ký tự" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-mono focus:border-indigo-600 outline-none">
               </div>
               <div>
                 <label class="block text-xs font-semibold text-slate-600 mb-1">Xác nhận mật khẩu mới</label>
-                <input type="password" id="modalAdminConfirmPass" placeholder="Nhập lại mật khẩu mới" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-mono focus:border-indigo-600 outline-none">
+                <input type="password" id="modalAdminConfirmPass" autocomplete="new-password" placeholder="Nhập lại mật khẩu mới" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-mono focus:border-indigo-600 outline-none">
               </div>
             </div>
           </div>
@@ -22129,301 +23026,26 @@ const App = {
     this.openModalElement(modal, Boolean(existing));
   },
 
-  handleAdminModalSubmit() {
-    const fullName = (document.getElementById('modalAdminFullName')?.value || '').trim();
-    const username = (document.getElementById('modalAdminUsername')?.value || '').trim();
-    const oldPass = document.getElementById('modalAdminOldPass')?.value || '';
-    const newPass = document.getElementById('modalAdminNewPass')?.value || '';
-    const confirmPass = document.getElementById('modalAdminConfirmPass')?.value || '';
-
-    if (!fullName || !username) {
-      this.notify('Vui lòng nhập đầy đủ Tên hiển thị và Tên đăng nhập!', 'warning', 'Thiếu thông tin');
-      return;
+  async handleAdminModalSubmit() {
+    const read = (id) => document.getElementById(id)?.value || '';
+    const fullName = read('modalAdminFullName').trim();
+    if (!fullName) {
+      this.notify('Vui lòng nhập Tên hiển thị!', 'warning', 'Thiếu thông tin');
+      return false;
     }
-
-    const wantsPassChange = Boolean(oldPass || newPass || confirmPass);
-    if (wantsPassChange) {
-      const currentPass = (this.state.admin && this.state.admin.password) || INITIAL_SEED_DATA.admin.password;
-      if (oldPass !== currentPass) {
-        this.notify('Mật khẩu hiện tại không chính xác!', 'error', 'Sai mật khẩu hiện tại');
-        return;
-      }
-      if (newPass.trim().length < 3) {
-        this.notify('Mật khẩu mới cần có ít nhất 3 ký tự!', 'warning', 'Mật khẩu quá ngắn');
-        return;
-      }
-      if (newPass !== confirmPass) {
-        this.notify('Mật khẩu xác nhận không khớp với mật khẩu mới!', 'error', 'Mật khẩu không khớp');
-        return;
-      }
-    }
-
-    this.state.admin = {
-      ...(this.state.admin || INITIAL_SEED_DATA.admin),
-      fullName,
-      username,
-      ...(wantsPassChange ? { password: newPass, passwordChangedAt: new Date().toISOString() } : {}),
-      role: 'admin',
-      email: this.ADMIN_RECOVERY_EMAIL
-    };
-
-    if (this.state.currentUser && this.state.currentUser.role === 'admin') {
-      this.state.currentUser = { ...this.state.admin };
-      this.saveSessionUser(this.state.currentUser);
-    }
-
-    this.saveData();
+    const wantsPassChange = Boolean(read('modalAdminOldPass') || read('modalAdminNewPass') || read('modalAdminConfirmPass'));
+    if (wantsPassChange && !(await this.changeMyAdminPassword('modal'))) return false;
+    if (!this.saveAdminFullName(fullName)) return false;
     document.getElementById('adminProfileModal')?.remove();
     this.render();
     this.notify(
       wantsPassChange
-        ? `Đã cập nhật hồ sơ (${fullName}) và mật khẩu quản trị thành công!`
-        : `Đã cập nhật hồ sơ Giáo viên: ${fullName} (Tài khoản: ${username}).`,
+        ? `Đã lưu hồ sơ (${fullName}) và đổi mật khẩu. Từ lần đăng nhập sau Thầy/Cô dùng mật khẩu mới.`
+        : `Đã cập nhật tên hiển thị: ${fullName}.`,
       'success',
       'Lưu cài đặt thành công'
     );
-  },
-
-  async hashResetToken(token) {
-    const str = String(token || '');
-    if (window.crypto && window.crypto.subtle && window.TextEncoder) {
-      const buf = await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
-      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
-    }
-    let h1 = 0x811c9dc5;
-    for (let i = 0; i < str.length; i++) {
-      h1 ^= str.charCodeAt(i);
-      h1 = Math.imul(h1, 0x01000193) >>> 0;
-    }
-    return h1.toString(16).padStart(8, '0');
-  },
-
-  // shortcut: reset token hash lives in browser localStorage and sends email via FormSubmit AJAX; move token store to a server DB when backend auth is added
-  requestAdminPasswordReset() {
-    const targetEmail = this.ADMIN_RECOVERY_EMAIL;
-    this.confirmDialog(
-      `Hệ thống sẽ tạo liên kết đặt lại mật khẩu một lần (hiệu lực 15 phút) và gửi trực tiếp về hộp thư ${targetEmail}.`,
-      async () => {
-        const bytes = new Uint8Array(16);
-        if (window.crypto && window.crypto.getRandomValues) {
-          window.crypto.getRandomValues(bytes);
-        } else {
-          for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
-        }
-        const token = Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
-        const tokenHash = await this.hashResetToken(token);
-        const expiresAt = Date.now() + 15 * 60 * 1000;
-        localStorage.setItem('thpt_admin_reset_token', JSON.stringify({ tokenHash, expiresAt }));
-
-        const baseUrl = `${window.location.origin}${window.location.pathname}`;
-        const resetUrl = `${baseUrl}?reset_admin_token=${token}`;
-        const adminAcc = this.state.admin || INITIAL_SEED_DATA.admin;
-
-        try {
-          const res = await fetch(`https://formsubmit.co/ajax/${encodeURIComponent(targetEmail)}`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Accept': 'application/json'
-            },
-            body: JSON.stringify({
-              _subject: '[Khảo Thí Toán 6 – 12] Liên kết đặt lại mật khẩu Giáo viên',
-              _template: 'box',
-              _captcha: 'false',
-              He_thong: 'Hệ Thống Khảo Thí & Luyện Đề Toán 6 – 12',
-              Tai_khoan_Giao_vien: `${adminAcc.fullName} (${adminAcc.username})`,
-              Lien_ket_dat_lai_mat_khau: resetUrl,
-              Thoi_han_hieu_luc: '15 phút (chỉ sử dụng 1 lần trên trình duyệt đã yêu cầu)',
-              Thoi_gian_yeu_cau: new Date().toLocaleString('vi-VN')
-            })
-          });
-
-          const data = await res.json().catch(() => ({}));
-          const ok = data.success === true || data.success === 'true';
-          if (ok) {
-            this.notify(
-              `Đã gửi liên kết đặt lại mật khẩu về hộp thư ${targetEmail}! Vui lòng kiểm tra Hộp thư đến (hoặc mục Spam/Quảng cáo) và mở liên kết trong vòng 15 phút.`,
-              'success',
-              'Đã gửi liên kết về Email'
-            );
-          } else if (/activate|activation/i.test(data.message || '')) {
-            this.notify(
-              `Dịch vụ gửi mail vừa gửi thư xác nhận kích hoạt lần đầu tới ${targetEmail}. Vui lòng mở hộp thư ${targetEmail}, bấm nút "Activate Form" một lần duy nhất, sau đó bấm gửi lại để nhận link đặt mật khẩu.`,
-              'info',
-              'Kích hoạt nhận email lần đầu'
-            );
-          } else {
-            this.notify(
-              data.message || `Không thể gửi email tới ${targetEmail} lúc này. Vui lòng thử lại sau ít phút!`,
-              'error',
-              'Chưa gửi được email'
-            );
-          }
-        } catch (err) {
-          this.notify(
-            `Không thể kết nối dịch vụ gửi email tới ${targetEmail}. Vui lòng kiểm tra kết nối mạng (hoặc tắt trình chặn quảng cáo nếu có) rồi thử lại!`,
-            'error',
-            'Lỗi kết nối gửi email'
-          );
-        }
-      },
-      {
-        type: 'info',
-        title: 'Gửi link đặt lại mật khẩu qua Email?',
-        icon: 'fa-paper-plane',
-        confirmText: 'Gửi link ngay',
-        cancelText: 'Hủy'
-      }
-    );
-  },
-
-  async checkPasswordResetUrl() {
-    const params = new URLSearchParams(window.location.search);
-    const token = params.get('reset_admin_token');
-    if (!token) return;
-
-    if (window.history && window.history.replaceState) {
-      window.history.replaceState({}, document.title, window.location.pathname + window.location.hash);
-    }
-
-    let record = null;
-    try {
-      record = JSON.parse(localStorage.getItem('thpt_admin_reset_token') || 'null');
-    } catch (_) {
-      record = null;
-    }
-
-    const incomingHash = await this.hashResetToken(token);
-    if (!record || !record.tokenHash || record.tokenHash !== incomingHash || Date.now() > Number(record.expiresAt || 0)) {
-      localStorage.removeItem('thpt_admin_reset_token');
-      this.notify(
-        `Liên kết đặt lại mật khẩu không hợp lệ, đã được sử dụng hoặc đã quá hạn 15 phút. Vui lòng yêu cầu gửi lại liên kết mới về ${this.ADMIN_RECOVERY_EMAIL}!`,
-        'error',
-        'Liên kết không hợp lệ hoặc hết hạn'
-      );
-      return;
-    }
-
-    this.showResetAdminPasswordModal(token);
-  },
-
-  showResetAdminPasswordModal(token) {
-    const existing = document.getElementById('resetAdminPasswordModal');
-    if (existing) existing.remove();
-    const adminAcc = this.state.admin || INITIAL_SEED_DATA.admin;
-
-    const modal = document.createElement('div');
-    modal.id = 'resetAdminPasswordModal';
-    modal.className = 'fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm overflow-y-auto animate-fade-in';
-    modal.innerHTML = `
-      <div class="bg-white rounded-3xl max-w-md w-full border border-slate-200 shadow-2xl overflow-hidden my-2 sm:my-8">
-        <div class="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-100 bg-gradient-to-r from-emerald-50/80 via-white to-indigo-50/40 flex items-center justify-between gap-2">
-          <div class="flex items-center space-x-3 min-w-0">
-            <div class="w-10 h-10 rounded-xl bg-emerald-600 flex items-center justify-center text-white shadow-sm shrink-0">
-              <i class="fa-solid fa-key text-base"></i>
-            </div>
-            <div class="min-w-0">
-              <h3 class="font-extrabold text-sm sm:text-base text-slate-900">Đặt Lại Mật Khẩu Giáo Viên</h3>
-              <p class="text-xs text-slate-500 mt-0.5 break-all">Xác thực từ liên kết email ${this.ADMIN_RECOVERY_EMAIL}</p>
-            </div>
-          </div>
-          <button onclick="document.getElementById('resetAdminPasswordModal').remove()" class="text-slate-400 hover:text-slate-600 cursor-pointer w-8 h-8 rounded-full flex items-center justify-center hover:bg-slate-100 transition shrink-0">
-            <i class="fa-solid fa-xmark text-base"></i>
-          </button>
-        </div>
-
-        <form id="resetAdminPasswordForm" class="p-4 sm:p-6 space-y-4 text-sm">
-          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs flex items-center justify-between">
-            <span class="text-slate-600">Tài khoản: <strong class="text-slate-900">${adminAcc.fullName}</strong></span>
-            <span class="font-mono font-bold text-indigo-700">${adminAcc.username}</span>
-          </div>
-
-          <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1">Mật khẩu quản trị mới *</label>
-            <input type="password" id="resetAdminNewPass" required placeholder="Nhập mật khẩu mới (tối thiểu 3 ký tự)" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-xs focus:border-emerald-600 outline-none">
-          </div>
-
-          <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1">Xác nhận mật khẩu mới *</label>
-            <input type="password" id="resetAdminConfirmPass" required placeholder="Nhập lại mật khẩu mới" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-xs focus:border-emerald-600 outline-none">
-          </div>
-
-          <div class="pt-3 border-t border-slate-100 flex justify-end space-x-2.5">
-            <button type="button" onclick="document.getElementById('resetAdminPasswordModal').remove()" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition cursor-pointer">
-              Hủy
-            </button>
-            <button type="submit" class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-md shadow-emerald-200 transition inline-flex items-center gap-1.5 cursor-pointer">
-              <i class="fa-solid fa-check"></i><span>Lưu Mật Khẩu Mới</span>
-            </button>
-          </div>
-        </form>
-      </div>
-    `;
-    this.openModalElement(modal, Boolean(existing));
-    const form = modal.querySelector('#resetAdminPasswordForm');
-    if (form) {
-      form.addEventListener('submit', (e) => {
-        e.preventDefault();
-        this.handleResetAdminPasswordSubmit(token);
-      });
-    }
-    modal.querySelector('#resetAdminNewPass')?.focus();
-  },
-
-  async handleResetAdminPasswordSubmit(token) {
-    let record = null;
-    try {
-      record = JSON.parse(localStorage.getItem('thpt_admin_reset_token') || 'null');
-    } catch (_) {
-      record = null;
-    }
-
-    const incomingHash = await this.hashResetToken(token);
-    if (!record || record.tokenHash !== incomingHash || Date.now() > Number(record.expiresAt || 0)) {
-      localStorage.removeItem('thpt_admin_reset_token');
-      document.getElementById('resetAdminPasswordModal')?.remove();
-      this.notify('Liên kết đặt lại mật khẩu đã hết hạn hoặc không còn hiệu lực!', 'error', 'Liên kết hết hạn');
-      return;
-    }
-
-    const newPass = document.getElementById('resetAdminNewPass')?.value || '';
-    const confirmPass = document.getElementById('resetAdminConfirmPass')?.value || '';
-
-    if (newPass.trim().length < 3) {
-      this.notify('Mật khẩu mới cần có ít nhất 3 ký tự!', 'warning', 'Mật khẩu quá ngắn');
-      return;
-    }
-    if (newPass !== confirmPass) {
-      this.notify('Mật khẩu xác nhận không khớp với mật khẩu mới!', 'error', 'Mật khẩu không khớp');
-      return;
-    }
-
-    this.state.admin = {
-      ...(this.state.admin || INITIAL_SEED_DATA.admin),
-      password: newPass,
-      passwordChangedAt: new Date().toISOString(),
-      role: 'admin',
-      email: this.ADMIN_RECOVERY_EMAIL
-    };
-    localStorage.removeItem('thpt_admin_reset_token');
-
-    if (this.state.currentUser && this.state.currentUser.role === 'admin') {
-      this.state.currentUser = { ...this.state.admin };
-      this.saveSessionUser(this.state.currentUser);
-    }
-
-    this.saveData();
-    document.getElementById('resetAdminPasswordModal')?.remove();
-    this.render();
-    if (!this.state.currentUser) {
-      this.switchLoginTab('admin');
-      const passInput = document.getElementById('loginAdminPass');
-      if (passInput) {
-        passInput.value = '';
-        passInput.focus();
-      }
-    }
-    this.notify('Đặt lại mật khẩu Giáo viên thành công! Bạn có thể sử dụng mật khẩu mới ngay bây giờ.', 'success', 'Đặt lại mật khẩu hoàn tất');
+    return true;
   },
 
   // --- HỖ TRỢ QUÉT QR & HƯỚNG DẪN TẠO APP TRÊN ĐIỆN THOẠI ANDROID & iOS (iPHONE / iPAD) ---
@@ -23446,6 +24068,8 @@ const App = {
     }
   }
 };
+
+KT.configure({ url: App.SUPABASE_URL, key: App.SUPABASE_PUBLISHABLE_KEY });
 
 if (typeof window !== 'undefined') {
   window.App = App;
