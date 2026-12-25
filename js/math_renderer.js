@@ -537,6 +537,10 @@
     const interactive = Boolean(o.interactive);
     const selectable = Boolean(o.selectable);
     const selected = Boolean(o.selected);
+    // Đang thi: không đưa đáp án hay lời giải vào trang
+    const hideAnswer = Boolean(o.hideAnswer);
+    const ownFoot = typeof o.footHtml === 'string';
+    const okAttr = function (isOk) { return hideAnswer ? '' : ' data-mst-ok="' + (isOk ? '1' : '0') + '"'; };
     const figs = q.figs || {};
     const renderOpts = { figBaseUrl: o.figBaseUrl || 'bank/figs', hasPdf: o.hasPdf !== false };
 
@@ -568,9 +572,10 @@
                 '<i class="fa-solid ' + (selected ? 'fa-check' : 'fa-plus') + '"></i>' +
               '</button>'
             : '') +
+          (ownFoot ? '' :
           '<button type="button" class="mst-icon-btn' + (showSol ? ' is-active' : '') + '" data-mst-toggle-sol="' + escapeHtml(q.id) + '" title="Đáp án & Lời giải">' +
             '<i class="fa-regular ' + (showSol ? 'fa-eye-slash' : 'fa-eye') + '"></i>' +
-          '</button>' +
+          '</button>') +
         '</div>' +
       '</div>';
 
@@ -593,7 +598,7 @@
         return (
           '<div class="' + classes.join(' ') + '"' +
             ' data-mst-opt="' + letter + '"' +
-            ' data-mst-ok="' + (isOk ? '1' : '0') + '"' +
+            okAttr(isOk) +
             (interactive ? ' role="button" tabindex="0"' : '') + '>' +
             '<span class="mst-opt-prefix">' + letter + '.</span>' +
             '<div class="mst-opt-text">' + preprocessLatexToHtml(c.text || '', figs, renderOpts) + '</div>' +
@@ -606,7 +611,7 @@
         const sub = SUB_KEYS[idx] || String(idx + 1);
         const isOk = isChoiceTrue(c);
         const picked = userTf[sub]; // true | false | undefined
-        const revealBadge =
+        const revealBadge = hideAnswer ? '' :
           '<span class="mst-tf-reveal ' + (isOk ? 'mst-tf-badge-true' : 'mst-tf-badge-false') + (showSol ? '' : ' mst-hidden') + '" data-mst-reveal="1">' +
             (isOk ? 'Đ' : 'S') +
           '</span>';
@@ -617,7 +622,7 @@
             '</div>'
           : '';
         return (
-          '<div class="mst-tf-row" data-mst-tf-row="' + sub + '" data-mst-ok="' + (isOk ? '1' : '0') + '">' +
+          '<div class="mst-tf-row" data-mst-tf-row="' + sub + '"' + okAttr(isOk) + '>' +
             '<span class="mst-tf-prefix">' + sub + ')</span>' +
             '<div class="mst-tf-text">' + preprocessLatexToHtml(c.text || '', figs, renderOpts) + '</div>' +
             '<div class="mst-tf-right">' + toggleControls + revealBadge + '</div>' +
@@ -633,7 +638,7 @@
                 '<input type="text" class="mst-sa-input" data-mst-sa-input="1" value="' + escapeHtml(userVal) + '" placeholder="Nhập đáp án ngắn..." />' +
               '</label>'
             : '<span class="mst-type-chip"><i class="fa-solid fa-keyboard"></i> Trả lời ngắn</span>') +
-          (q.sa
+          (q.sa && !hideAnswer
             ? '<span class="mst-sa-badge' + (showSol ? '' : ' mst-hidden') + '" data-mst-reveal="1">Đáp án: <strong>' + escapeHtml(q.sa) + '</strong></span>'
             : '') +
         '</div>';
@@ -641,7 +646,7 @@
       choicesHtml =
         '<div class="mst-sa-row">' +
           '<span class="mst-type-chip"><i class="fa-solid fa-pen-nib"></i> Tự luận</span>' +
-          (q.sa
+          (q.sa && !hideAnswer
             ? '<span class="mst-sa-badge' + (showSol ? '' : ' mst-hidden') + '" data-mst-reveal="1">Đáp số: <strong>' + escapeHtml(q.sa) + '</strong></span>'
             : '') +
         '</div>';
@@ -650,7 +655,7 @@
     // Solution drawer
     const ansSummary = formatCorrectAnswerSummary(q);
     const hasSolText = Boolean(q.sol && String(q.sol).trim());
-    const solHtml =
+    const solHtml = hideAnswer ? '' :
       '<div class="mst-solution-box' + (showSol ? '' : ' mst-hidden') + '" data-mst-sol-box="1">' +
         '<div class="mst-solution-head">' +
           '<span class="mst-solution-title"><i class="fa-solid fa-lightbulb"></i> Lời giải chi tiết</span>' +
@@ -665,7 +670,7 @@
 
     // Footer
     const codeLabel = [q.id6, q.id].filter(Boolean).join(' · ');
-    const footHtml =
+    const footHtml = ownFoot ? (o.footHtml && '<div class="mst-qcard-foot">' + o.footHtml + '</div>') :
       '<div class="mst-qcard-foot">' +
         '<span class="mst-qcard-code">' + escapeHtml(codeLabel) + '</span>' +
         '<div class="mst-qcard-foot-actions">' +

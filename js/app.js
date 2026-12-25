@@ -19,6 +19,9 @@ if (typeof MathRenderer === 'undefined' && typeof require === 'function') {
 if (typeof ChiBankView === 'undefined' && typeof require === 'function') {
   try { globalThis.ChiBankView = require('./chibank_view.js'); } catch (_) {}
 }
+if (typeof PracticeView === 'undefined' && typeof require === 'function') {
+  try { globalThis.PracticeView = require('./practice_view.js'); } catch (_) {}
+}
 if (typeof KT === 'undefined' && typeof require === 'function') {
   globalThis.KT = require('./kt_api.js');
 }
@@ -594,6 +597,8 @@ const App = {
       if (tabParam === 'btvn' || tabParam === 'homework') this.state.studentHwKindFilter = 'homework';
     } else if (tabParam === 'readings' || tabParam === 'tailieu' || tabParam === 'reading') {
       this.state.studentMainTab = 'readings';
+    } else if (tabParam === 'luyentap' || tabParam === 'practice') {
+      this.state.studentMainTab = 'chibank';
     } else if (tabParam === 'exams' || tabParam === 'grades' || tabParam === 'rewards') {
       this.state.studentMainTab = tabParam;
     }
@@ -2811,6 +2816,8 @@ const App = {
   },
 
   canSafelyAutoReRender() {
+    // Học sinh đang tự thi thử ở mục Luyện tập: đừng vẽ lại giữa chừng
+    if (this._activeChiBankInstance && this._activeChiBankInstance.isBusy && this._activeChiBankInstance.isBusy()) return false;
     if (typeof document === 'undefined' || this.state.activeExam || this.state.activeSubmissionDetailId) return false;
     if (document.querySelector('[id$="Modal"], #appSystemDialog, #appCustomSelectMenu')) return false;
     const active = document.activeElement;
@@ -9328,11 +9335,10 @@ const App = {
                   id="studentTabChibankBtn"
                   onclick="App.setStudentMainTab('chibank')"
                   class="ui-btn min-h-[40px] px-1.5 xs:px-2 sm:px-3.5 min-w-0 ${this.state.studentMainTab === 'chibank' ? 'bg-[#0a5149] text-white shadow-md shadow-teal-200 ring-2 ring-teal-600/30' : 'bg-emerald-50 hover:bg-emerald-100 text-[#0a5149] border border-emerald-200'}"
-                  title="Ngân hàng câu hỏi Toán 6–12 Chi-Bank chuẩn MST (lọc theo chương, mức độ, xem lời giải KaTeX & hình TikZ)"
+                  title="Luyện tập theo chương, bài, dạng và tự thi thử"
                 >
-                  <i class="fa-solid fa-database shrink-0"></i>
-                  <span class="sm:hidden">Chi-Bank</span>
-                  <span class="hidden sm:inline">Ngân hàng Chi-Bank</span>
+                  <i class="fa-solid fa-dumbbell shrink-0"></i>
+                  <span>Luyện Tập</span>
                 </button>
 
                 <button
@@ -9385,7 +9391,7 @@ const App = {
                   ${this.state.studentMainTab === 'exams' ? 'Chọn đề thi theo Khối 6 – 12 và phân loại (GK1, CK1, GK2, CK2, Đề thi vào 10, Thi thử THPT QG) để vào làm bài trực tuyến.' : ''}
                   ${this.state.studentMainTab === 'homeworks' ? 'Nhận Bài Tập Về Nhà theo nhóm lớp và làm các Phiếu Bài Tập Chuyên Đề theo lộ trình Chương / Bài học (Bảng Sheet & Cây Thư Mục).' : ''}
                   ${this.state.studentMainTab === 'readings' ? 'Thư viện Tài Liệu Tự Đọc tách riêng: đọc online & tải về sổ tay công thức, tài liệu tham khảo và bài giảng đọc thêm Thầy Chí gửi.' : ''}
-                  ${this.state.studentMainTab === 'chibank' ? 'Ngân hàng câu hỏi Toán 6 – 12 Chi-Bank: lọc theo Khối, Chương, Mức độ (NB/TH/VD/VDC), hình TikZ, xem lời giải chi tiết KaTeX và mở thử file .tex.' : ''}
+                  ${this.state.studentMainTab === 'chibank' ? 'Chọn lớp, chương, bài hoặc dạng để luyện từng câu và biết đúng sai ngay, hoặc tự thi thử có tính giờ.' : ''}
                   ${this.state.studentMainTab === 'grades' ? 'Tra cứu kết quả các lượt nộp bài, đối chiếu đáp án chi tiết và xem vị trí trên bảng xếp hạng lớp.' : ''}
                   ${this.state.studentMainTab === 'rewards' ? 'Tích lũy điểm sao qua từng đề thi đạt kết quả tốt và đổi các phần thưởng khuyến khích từ Giáo viên.' : ''}
                 </span>
@@ -9921,7 +9927,7 @@ const App = {
 
             ${this.state.studentMainTab === 'rewards' ? this.renderStudentRewardsSectionHtml(u, rewardStats) : ''}
             ${this.state.studentMainTab === 'chibank' ? `
-              <section id="studentChiBankSection" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+              <section id="studentChiBankSection" class="bg-white rounded-2xl border border-slate-200 shadow-sm">
                 <div id="chiBankMountHost" class="min-h-[540px]"></div>
               </section>
             ` : ''}
@@ -15883,17 +15889,27 @@ const App = {
     const host = document.getElementById('chiBankMountHost');
     if (!host) return null;
     this.unmountChiBankIfNeeded();
-    if (typeof ChiBankView === 'undefined' || typeof ChiBankView.mount !== 'function') {
-      host.innerHTML = '<div class="p-8 text-center text-sm text-slate-500">Chưa nạp mô-đun Ngân hàng Chi-Bank. Vui lòng tải lại trang.</div>';
+    const view = isAdmin ? (typeof ChiBankView === 'undefined' ? null : ChiBankView) : (typeof PracticeView === 'undefined' ? null : PracticeView);
+    if (!view || typeof view.mount !== 'function') {
+      host.innerHTML = '<div class="p-8 text-center text-sm text-slate-500">Chưa tải đủ trang. Vui lòng tải lại.</div>';
       return null;
+    }
+    if (!isAdmin) {
+      const u = this.state.currentUser || {};
+      this._activeChiBankInstance = view.mount(host, {
+        manifestUrl: 'bank/manifest.json',
+        figBaseUrl: 'bank/figs',
+        userKey: u.studentId || 'xem-truoc',
+        grade: this.getStudentGrade(u)
+      });
+      return this._activeChiBankInstance;
     }
     this._activeChiBankInstance = ChiBankView.mount(host, {
       manifestUrl: 'bank/manifest.json',
       figBaseUrl: 'bank/figs',
-      isAdmin: Boolean(isAdmin),
-      allowBasket: Boolean(isAdmin),
+      allowBasket: true,
       showSolutionsDefault: false,
-      onPublishExam: isAdmin ? (assembledExam) => this.publishExamFromChiBank(assembledExam) : null
+      onPublishExam: (assembledExam) => this.publishExamFromChiBank(assembledExam)
     });
     return this._activeChiBankInstance;
   },

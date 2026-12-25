@@ -1,0 +1,866 @@
+/**
+ * PracticeView: mục "Luyện tập" của học sinh.
+ * Mục lục Lớp → Chương → Bài → Dạng mở/gọn được, làm từng câu và chấm ngay, thi thử có đồng hồ.
+ * Dùng chung kho câu hỏi với ChiBankView. Kết quả chỉ lưu trên máy của học sinh, không gửi lên máy chủ.
+ */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(root);
+  else root.PracticeView = factory(root);
+}(typeof globalThis !== 'undefined' ? globalThis : this, function (root) {
+  'use strict';
+
+  const PAGE_SIZE = 10;
+  const GRADES = [['2', 12], ['1', 11], ['0', 10], ['9', 9], ['8', 8], ['7', 7], ['6', 6]];
+  const TYPES = [['ALL', 'Tất cả'], ['TN', 'Trắc nghiệm'], ['DS', 'Đúng sai'], ['TLN', 'Trả lời ngắn'], ['TL', 'Tự luận']];
+  const LEVELS = [['N', 'NB', 'Nhận biết'], ['H', 'TH', 'Thông hiểu'], ['V', 'VD', 'Vận dụng'], ['C', 'VDC', 'Vận dụng cao']];
+  const STATUSES = [['ALL', 'Tất cả câu'], ['NEW', 'Chưa làm'], ['BAD', 'Làm sai']];
+  const PARTS = [['TN', 'Phần I. Trắc nghiệm nhiều lựa chọn'], ['DS', 'Phần II. Trắc nghiệm đúng sai'], ['TLN', 'Phần III. Trả lời ngắn']];
+  const PRESETS = [
+    { ten: 'Đề nhanh', n: { TN: 6, DS: 1, TLN: 3 }, phut: 15 },
+    { ten: 'Đề vừa', n: { TN: 8, DS: 2, TLN: 4 }, phut: 45 },
+    { ten: 'Cấu trúc thi THPT', n: { TN: 12, DS: 4, TLN: 6 }, phut: 90 }
+  ];
+  const LETTERS = ['A', 'B', 'C', 'D'];
+  const SUBS = ['a', 'b', 'c', 'd'];
+  const HISTORY_MAX = 20;
+
+  // Trang chính vẽ lại toàn bộ khi có dữ liệu mới, nên trạng thái phải sống ngoài mỗi lần mount
+  const _memory = new Map();
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function fold(s) {
+    return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
+  }
+
+  // ---------- Mục lục ----------
+
+  /** manifest.tree → [{key, label, count, groups: [{label, chapters: [{key, label, count, shardIds, lessons: [{key, label, count, topics}]}]}]}] */
+  function buildMenu(manifest) {
+    const tree = (manifest && manifest.tree) || {};
+    const kids = function (o) { return Object.keys(o || {}).sort(); };
+    return GRADES.filter(function (g) { return tree[g[0]]; }).map(function (g) {
+      const node = tree[g[0]];
+      return {
+        key: g[0], num: g[1], label: 'Lớp ' + g[1], count: node.count || 0,
+        groups: kids(node.subjects).map(function (s) {
+          const sub = node.subjects[s];
+          return {
+            label: sub.label || s,
+            chapters: kids(sub.chapters).map(function (ck) {
+              const ch = sub.chapters[ck];
+              return {
+                key: ck, label: ch.label || ck, count: ch.count || 0, shardIds: ch.shardIds || [],
+                lessons: kids(ch.lessons).map(function (lk) {
+                  const ls = ch.lessons[lk];
+                  return {
+                    key: ck + '-' + lk, label: ls.label || ('Bài ' + lk), count: ls.count || 0,
+                    topics: kids(ls.topics).map(function (tk) {
+                      const t = ls.topics[tk];
+                      return { key: ck + '-' + lk + '-' + tk, label: t.label || ('Dạng ' + tk), count: t.count || 0 };
+                    })
+                  };
+                })
+              };
+            })
+          };
+        })
+      };
+    });
+  }
+
+  /** Đường đi tới một mục: [lớp, chương, bài, dạng] (phần nào không có thì dừng) */
+  function findPath(menu, key) {
+    const g = menu.find(function (x) { return x.key === String(key || '').charAt(0); });
+    if (!g) return [];
+    const path = [g];
+    const part = String(key).split('-');
+    if (part[0].length < 2) return path;
+    let ch = null;
+    g.groups.forEach(function (gr) { gr.chapters.forEach(function (c) { if (c.key === part[0]) ch = c; }); });
+    if (!ch) return path;
+    path.push(ch);
+    const ls = part[1] != null && ch.lessons.find(function (l) { return l.key === part[0] + '-' + part[1]; });
+    if (!ls) return path;
+    path.push(ls);
+    const tp = part[2] != null && ls.topics.find(function (t) { return t.key === key; });
+    if (tp) path.push(tp);
+    return path;
+  }
+
+  function matchesKey(q, key) {
+    const part = String(key).split('-');
+    const ck = String(q.g) + String(q.s || '') + String(q.c || '');
+    if (part[0].length < 2) return String(q.g) === part[0];
+    return ck === part[0] && (part[1] == null || String(q.ls) === part[1]) && (part[2] == null || String(q.tp) === part[2]);
+  }
+
+  // ---------- Chấm ----------
+
+  // grading.js khai báo bằng const nên trong trình duyệt nó không nằm trên window
+  function grading() { return typeof GradingSystem !== 'undefined' ? GradingSystem : root.GradingSystem; }
+  function typeOf(q) { return String((q && q.t) || 'TL').toUpperCase(); }
+  function isTrue(c) { return Boolean(c && (c.ok || c.isTrue)); }
+  function cleanShort(sa) {
+    return String(sa == null ? '' : sa).replace(/\$/g, '').replace(/\{,\}/g, ',').replace(/\\,/g, '').trim();
+  }
+
+  /** Câu máy chấm được. Tự luận và câu thiếu đáp án rõ ràng thì chỉ xem lời giải. */
+  function canGrade(q) {
+    const t = typeOf(q);
+    const ch = Array.isArray(q.ch) ? q.ch : [];
+    if (t === 'TN') return ch.length === 4 && ch.filter(isTrue).length === 1;
+    if (t === 'DS') return ch.length === 4;
+    if (t === 'TLN') return /^[-\u2212]?\d+([.,]\d+)?(\/\d+)?$/.test(cleanShort(q.sa));
+    return false;
+  }
+
+  function hasAnswer(q, a) {
+    const t = typeOf(q);
+    if (t === 'DS') return Boolean(a) && SUBS.some(function (s) { return typeof a[s] === 'boolean'; });
+    return typeof a === 'string' && a.trim() !== '';
+  }
+
+  /** {ok, ratio, right}: ratio là phần điểm được hưởng (câu đúng sai tính 0 / 0,1 / 0,25 / 0,5 / 1) */
+  function gradeOne(q, a) {
+    const t = typeOf(q);
+    if (!canGrade(q)) return { ok: false, ratio: 0, right: 0 };
+    if (t === 'TN') {
+      const ok = LETTERS[q.ch.findIndex(isTrue)] === a;
+      return { ok: ok, ratio: ok ? 1 : 0, right: ok ? 1 : 0 };
+    }
+    if (t === 'DS') {
+      let n = 0;
+      SUBS.forEach(function (s, i) { if (a && typeof a[s] === 'boolean' && a[s] === isTrue(q.ch[i])) n++; });
+      return { ok: n === 4, ratio: grading().part2Scale[n], right: n };
+    }
+    const ok = hasAnswer(q, a) && grading().isShortAnsMatch(a, cleanShort(q.sa));
+    return { ok: ok, ratio: ok ? 1 : 0, right: ok ? 1 : 0 };
+  }
+
+  function weightOf(q) {
+    const w = grading().defaultPerQuestion;
+    return { TN: w.part1, DS: w.part2, TLN: w.part3 }[typeOf(q)] || 0;
+  }
+
+  /** Điểm quy về thang 10 theo tỉ trọng của đề thi THPT */
+  function gradeExam(questions, answers) {
+    const parts = {};
+    let got = 0, max = 0;
+    questions.forEach(function (q) {
+      const t = typeOf(q), w = weightOf(q), r = gradeOne(q, answers[q.id]);
+      const p = parts[t] || (parts[t] = { n: 0, ok: 0, got: 0, max: 0 });
+      p.n++; p.max += w; p.got += w * r.ratio; if (r.ok) p.ok++;
+      got += w * r.ratio; max += w;
+    });
+    return { score: max ? Math.round(got / max * 1000) / 100 : 0, parts: parts };
+  }
+
+  function shuffle(arr, rnd) {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor((rnd || Math.random)() * (i + 1));
+      const t = a[i]; a[i] = a[j]; a[j] = t;
+    }
+    return a;
+  }
+
+  function pickExam(questions, want, rnd) {
+    const out = [];
+    PARTS.forEach(function (p) {
+      const pool = questions.filter(function (q) { return typeOf(q) === p[0] && canGrade(q); });
+      out.push.apply(out, shuffle(pool, rnd).slice(0, Math.max(0, want[p[0]] || 0)));
+    });
+    return out;
+  }
+
+  // ---------- Lưu trên máy ----------
+
+  function makeStore(userKey) {
+    const base = 'kt_luyentap:' + userKey + ':';
+    return {
+      get: function (k, def) {
+        try { const v = JSON.parse(root.localStorage.getItem(base + k)); return v == null ? def : v; } catch (_) { return def; }
+      },
+      set: function (k, v) {
+        try {
+          if (v == null) root.localStorage.removeItem(base + k);
+          else root.localStorage.setItem(base + k, JSON.stringify(v));
+          return true;
+        } catch (_) { return false; }
+      }
+    };
+  }
+
+  function clock(ms) {
+    const s = Math.max(0, Math.ceil(ms / 1000));
+    const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+    const two = function (n) { return (n < 10 ? '0' : '') + n; };
+    return (h ? h + ':' : '') + two(m) + ':' + two(s % 60);
+  }
+
+  function vnNum(n) { return String(n).replace('.', ','); }
+
+  // ---------- Giao diện ----------
+
+  /**
+   * @param {HTMLElement} container
+   * @param {{manifestUrl?: string, figBaseUrl?: string, userKey?: string, grade?: number}} [opts]
+   */
+  function mount(container, opts) {
+    if (!container) return null;
+    const o = opts || {};
+    const manifestUrl = o.manifestUrl || 'bank/manifest.json';
+    const baseDir = manifestUrl.replace(/\/[^/]*$/, '');
+    const figBaseUrl = o.figBaseUrl || (baseDir + '/figs');
+    const userKey = String(o.userKey || 'khach');
+    const store = makeStore(userKey);
+    const Bank = root.ChiBankView;
+    const MR = root.MathRenderer;
+
+    const first = !_memory.has(userKey);
+    if (first) {
+      _memory.set(userKey, {
+        menu: null, shardFiles: {}, error: '', loading: true,
+        sel: '', open: {}, menuHidden: false, drawer: false, menuQuery: '',
+        type: 'ALL', levels: {}, status: 'ALL', cols: 1, page: 1,
+        view: 'practice', questions: [], answers: {}, checked: {}, shown: {},
+        want: Object.assign({}, PRESETS[0].n), minutes: PRESETS[0].phut,
+        exam: null, result: null, askSubmit: false
+      });
+    }
+    const st = _memory.get(userKey);
+    const done = store.get('ketqua', {});
+    let alive = true, loadId = 0, timer = null;
+
+    container.innerHTML =
+      '<div class="mst-workspace lt-root">' +
+        '<div class="mst-sidebar-backdrop" data-lt="drawer"></div>' +
+        '<aside class="mst-sidebar" aria-label="Mục lục luyện tập">' +
+          '<div class="mst-sidebar-head">' +
+            '<span class="mst-sidebar-title"><i class="fa-solid fa-list-ul"></i> Mục lục</span>' +
+            '<button type="button" class="mst-util-btn" data-lt="menu" title="Ẩn mục lục"><i class="fa-solid fa-angles-left"></i> Ẩn</button>' +
+          '</div>' +
+          '<div class="mst-tree-search"><i class="fa-solid fa-magnifying-glass"></i>' +
+            '<input type="search" data-lt-menu-query aria-label="Tìm chương, bài, dạng" placeholder="Tìm chương, bài, dạng..." /></div>' +
+          '<div class="lt-menu-tools">' +
+            '<button type="button" class="mst-chip-btn" data-lt="open-all"><i class="fa-solid fa-angles-down"></i> Mở hết</button>' +
+            '<button type="button" class="mst-chip-btn" data-lt="close-all"><i class="fa-solid fa-angles-up"></i> Thu gọn</button>' +
+          '</div>' +
+          '<nav class="mst-tree-list" data-lt-tree></nav>' +
+        '</aside>' +
+        '<div class="mst-main" data-lt-main></div>' +
+      '</div>';
+    const $ = function (s) { return container.querySelector(s); };
+    const treeEl = $('[data-lt-tree]');
+    const mainEl = $('[data-lt-main]');
+    $('[data-lt-menu-query]').value = st.menuQuery;
+
+    function isNarrow() { return Boolean(root.matchMedia && root.matchMedia('(max-width: 1023px)').matches); }
+
+    function syncMenu() {
+      const hideMenu = st.view === 'exam' || st.view === 'result';
+      $('.lt-root').classList.toggle('is-menu-hidden', hideMenu || (st.menuHidden && !isNarrow()));
+      $('.mst-sidebar').classList.toggle('is-open', st.drawer && !hideMenu);
+      $('.mst-sidebar-backdrop').classList.toggle('is-open', st.drawer && !hideMenu && isNarrow());
+    }
+
+    function nodeHtml(node, level, kidsHtml, force) {
+      const open = force || Boolean(st.open[node.key]);
+      const active = st.sel === node.key;
+      return '<div class="lt-node lt-l' + level + '">' +
+        '<div class="lt-row' + (active ? ' is-active' : '') + '">' +
+          (kidsHtml
+            ? '<button type="button" class="lt-caret" data-lt-toggle="' + esc(node.key) + '" aria-expanded="' + open + '" aria-label="' + (open ? 'Thu gọn ' : 'Mở ') + esc(node.label) + '"><i class="fa-solid fa-chevron-right"></i></button>'
+            : '<span class="lt-caret"></span>') +
+          '<button type="button" class="lt-pick" data-lt-pick="' + esc(node.key) + '"' + (active ? ' aria-current="true"' : '') + '>' +
+            '<span>' + esc(node.label) + '</span><span class="mst-tree-count">' + node.count + '</span></button>' +
+        '</div>' +
+        (kidsHtml && open ? '<div class="lt-kids">' + kidsHtml + '</div>' : '') +
+      '</div>';
+    }
+
+    function renderMenu() {
+      if (!st.menu) { treeEl.innerHTML = ''; return; }
+      const phrase = fold(st.menuQuery).trim().replace(/\s+/g, ' ');
+      const hit = function (n) { return fold(n.label).indexOf(phrase) >= 0; };
+      const search = phrase !== '';
+      // Đang tìm: giữ mục khớp cùng các mục cha, và mở sẵn đường tới nó
+      const list = function (nodes, level, kidsOf, parentHit) {
+        return nodes.map(function (n) {
+          const own = parentHit || !search || hit(n);
+          const inner = kidsOf(n, own);
+          const deep = search && !own && inner !== '';
+          if (!own && !deep) return '';
+          return nodeHtml(n, level, inner, deep);
+        }).join('');
+      };
+      const html = list(st.menu, 0, function (g, gHit) {
+        return g.groups.map(function (gr) {
+          const inner = list(gr.chapters, 1, function (ch, cHit) {
+            return list(ch.lessons, 2, function (ls, lHit) {
+              return list(ls.topics, 3, function () { return ''; }, search && lHit);
+            }, search && cHit);
+          }, search && gHit);
+          return inner && '<div class="lt-group">' + esc(gr.label) + '</div>' + inner;
+        }).join('');
+      }, false);
+      treeEl.innerHTML = html || '<p class="mst-muted">Không có mục nào khớp.</p>';
+    }
+
+    function scopeLabel() {
+      return findPath(st.menu || [], st.sel).map(function (n) { return n.label; }).join(' › ');
+    }
+
+    function topicLabel(q) {
+      const path = findPath(st.menu || [], [String(q.g) + q.s + q.c, q.ls, q.tp].join('-'));
+      return path.slice(2).map(function (n) { return n.label; }).join(' › ') || (path[1] ? path[1].label : '');
+    }
+
+    function filtered() {
+      const lv = Object.keys(st.levels).filter(function (k) { return st.levels[k]; });
+      return st.questions.filter(function (q) {
+        if (st.type !== 'ALL' && typeOf(q) !== st.type) return false;
+        if (lv.length && lv.indexOf(String(q.lv || '').toUpperCase()) < 0) return false;
+        // Câu vừa chấm xong vẫn đứng yên để học sinh kịp xem lời giải
+        if (st.status === 'NEW' && done[q.id] != null && !st.checked[q.id]) return false;
+        if (st.status === 'BAD' && done[q.id] !== 0 && !st.checked[q.id]) return false;
+        return true;
+      });
+    }
+
+    function progressHtml() {
+      const all = st.questions.filter(canGrade);
+      const did = all.filter(function (q) { return done[q.id] != null; });
+      const ok = did.filter(function (q) { return done[q.id] === 1; }).length;
+      const pct = all.length ? Math.round(did.length / all.length * 100) : 0;
+      return '<div class="lt-progress"><span>Đã làm <strong>' + did.length + '/' + all.length + '</strong> câu, đúng <strong>' + ok + '</strong></span>' +
+        '<span class="lt-bar"><span style="width:' + pct + '%"></span></span></div>';
+    }
+
+    function cardHtml(q, num, mode) {
+      const a = mode === 'practice' ? st.answers[q.id] : (mode === 'exam' ? st.exam : st.result).answers[q.id];
+      const gradable = canGrade(q);
+      const checked = mode === 'practice' && Boolean(st.checked[q.id]);
+      const show = mode === 'practice' ? Boolean(st.shown[q.id]) : mode === 'result';
+      let foot = '';
+      if (mode === 'practice') {
+        const r = checked ? gradeOne(q, a) : null;
+        const past = done[q.id];
+        const note = r
+          ? (r.ok ? '<strong class="lt-ok"><i class="fa-solid fa-circle-check"></i> Đúng</strong>'
+            : '<strong class="lt-bad"><i class="fa-solid fa-circle-xmark"></i> ' + (typeOf(q) === 'DS' ? 'Đúng ' + r.right + '/4 ý' : 'Chưa đúng') + '</strong>')
+          : (past != null ? '<span class="mst-muted">Lần trước: ' + (past ? 'đúng' : 'chưa đúng') + '</span>' : '');
+        foot = '<span class="lt-note" role="status">' + note + '</span><div class="mst-qcard-foot-actions">' +
+          (checked ? '<button type="button" class="mst-util-btn" data-lt-redo>Làm lại</button>' : '') +
+          '<button type="button" class="mst-util-btn" data-lt-sol>' + (show ? 'Ẩn lời giải' : 'Xem lời giải') + '</button>' +
+          (gradable && !checked ? '<button type="button" class="mst-util-btn is-primary" data-lt-check><i class="fa-solid fa-check"></i> Kiểm tra</button>' : '') +
+        '</div>';
+      } else if (mode === 'result') {
+        const r = gradeOne(q, a);
+        const got = Math.round(weightOf(q) * r.ratio * 1000) / 1000;
+        foot = '<strong class="' + (r.ok ? 'lt-ok' : 'lt-bad') + '">' + (r.ok ? 'Đúng' : (hasAnswer(q, a) ? (typeOf(q) === 'DS' ? 'Đúng ' + r.right + '/4 ý' : 'Chưa đúng') : 'Bỏ trống')) +
+          '</strong><span class="mst-muted">' + vnNum(got) + '/' + vnNum(weightOf(q)) + ' điểm</span>';
+      }
+      return MR.renderQuestionCardHtml(q, {
+        index: num, interactive: gradable, userAnswer: a, showSolution: show, hideAnswer: mode === 'exam',
+        topicLabel: mode === 'exam' ? ' ' : topicLabel(q), footHtml: foot, figBaseUrl: figBaseUrl, hasPdf: false
+      });
+    }
+
+    // Sau khi chấm: khóa ô trả lời, tô ý đúng sai mà học sinh đã chọn
+    function decorate(card, q, a, locked) {
+      if (!locked) return;
+      card.classList.add('is-locked');
+      const inp = card.querySelector('[data-mst-sa-input]');
+      if (inp) {
+        inp.readOnly = true;
+        inp.classList.add(gradeOne(q, a).ok ? 'lt-in-ok' : 'lt-in-bad');
+      }
+      card.querySelectorAll('[data-mst-tf-row]').forEach(function (row, i) {
+        const v = a && a[row.getAttribute('data-mst-tf-row')];
+        if (typeof v === 'boolean') row.classList.add(v === isTrue(q.ch[i]) ? 'lt-tf-ok' : 'lt-tf-bad');
+      });
+    }
+
+    function questionOf(card) {
+      const id = card && card.getAttribute('data-qid');
+      const list = st.view === 'exam' ? st.exam.questions : (st.view === 'result' ? st.result.questions : st.questions);
+      return list.find(function (q) { return String(q.id) === id; }) || null;
+    }
+
+    function refreshCard(card, q) {
+      const box = document.createElement('div');
+      box.innerHTML = cardHtml(q, card.getAttribute('data-lt-num'), 'practice');
+      const next = box.firstElementChild;
+      next.setAttribute('data-lt-num', card.getAttribute('data-lt-num'));
+      card.replaceWith(next);
+      decorate(next, q, st.answers[q.id], st.checked[q.id]);
+      MR.renderMathInElementSafe(next);
+      return next;
+    }
+
+    function finishCards(list, mode) {
+      const cards = mainEl.querySelectorAll('.mst-qcard');
+      list.forEach(function (it, i) {
+        const card = cards[i];
+        if (!card) return;
+        card.setAttribute('data-lt-num', it.num);
+        if (mode !== 'exam') {
+          decorate(card, it.q, mode === 'result' ? st.result.answers[it.q.id] : st.answers[it.q.id], mode === 'result' || st.checked[it.q.id]);
+        }
+      });
+      MR.renderMathInElementSafe(mainEl);
+    }
+
+    function menuBtnHtml() {
+      return '<button type="button" class="mst-util-btn" data-lt="menu"><i class="fa-solid fa-bars"></i> Mục lục</button>';
+    }
+
+    function renderPractice() {
+      const list = filtered();
+      const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+      st.page = Math.min(Math.max(1, st.page), pages);
+      const start = (st.page - 1) * PAGE_SIZE;
+      const items = list.slice(start, start + PAGE_SIZE).map(function (q, i) { return { q: q, num: start + i + 1 }; });
+      const count = { ALL: st.questions.length };
+      st.questions.forEach(function (q) { count[typeOf(q)] = (count[typeOf(q)] || 0) + 1; });
+
+      let body;
+      if (st.error) {
+        body = '<div class="mst-empty-state"><i class="fa-solid fa-triangle-exclamation"></i><p>' + esc(st.error) + '</p>' +
+          '<button type="button" class="mst-util-btn is-primary" data-lt="retry">Thử lại</button></div>';
+      } else if (st.loading) {
+        body = '<div class="mst-loading-state"><i class="fa-solid fa-spinner fa-spin"></i> Đang tải câu hỏi...</div>';
+      } else if (!items.length) {
+        body = '<div class="mst-empty-state"><i class="fa-regular fa-folder-open"></i><p>Không có câu nào phù hợp. Thử bỏ bớt bộ lọc hoặc chọn mục khác.</p></div>';
+      } else {
+        body = '<div class="mst-grid cols-' + st.cols + '">' + items.map(function (it) { return cardHtml(it.q, it.num, 'practice'); }).join('') + '</div>' +
+          '<div class="mst-pagination">' +
+            '<button type="button" class="mst-util-btn" data-lt-page="' + (st.page - 1) + '"' + (st.page <= 1 ? ' disabled' : '') + '><i class="fa-solid fa-chevron-left"></i> Trước</button>' +
+            '<span class="mst-page-info">Trang <strong>' + st.page + '</strong> / ' + pages + ' (' + list.length + ' câu)</span>' +
+            '<button type="button" class="mst-util-btn" data-lt-page="' + (st.page + 1) + '"' + (st.page >= pages ? ' disabled' : '') + '>Sau <i class="fa-solid fa-chevron-right"></i></button>' +
+          '</div>';
+      }
+
+      mainEl.innerHTML =
+        (st.exam ? '<div class="mst-tex-banner"><div><i class="fa-solid fa-stopwatch"></i> Đang làm dở một đề thi thử, đồng hồ vẫn chạy.</div>' +
+          '<button type="button" class="mst-util-btn is-primary" data-lt="resume">Làm tiếp</button></div>' : '') +
+        '<div class="mst-ribbon">' +
+          '<div class="mst-ribbon-row">' + menuBtnHtml() +
+            '<div class="lt-scope" title="' + esc(scopeLabel()) + '">' + esc(scopeLabel() || 'Luyện tập') + '</div>' +
+            '<button type="button" class="mst-util-btn is-primary" data-lt="setup"' + (st.loading || st.error ? ' disabled' : '') + '><i class="fa-solid fa-stopwatch"></i> Thi thử mục này</button>' +
+          '</div>' +
+          '<div class="mst-ribbon-row"><div class="mst-ribbon-tabs">' +
+            TYPES.map(function (t) {
+              return '<button type="button" class="mst-tab-btn' + (st.type === t[0] ? ' is-active' : '') + '" aria-pressed="' + (st.type === t[0]) + '" data-lt-type="' + t[0] + '">' + t[1] + ' <span class="mst-tab-count">' + (count[t[0]] || 0) + '</span></button>';
+            }).join('') + '</div><div data-lt-progress>' + progressHtml() + '</div></div>' +
+          '<div class="mst-ribbon-row"><div class="mst-level-chips">' +
+            LEVELS.map(function (l) {
+              return '<button type="button" class="mst-level-chip' + (st.levels[l[0]] ? ' is-active' : '') + '" aria-pressed="' + Boolean(st.levels[l[0]]) + '" title="' + l[2] + '" data-lt-level="' + l[0] + '"><span class="mst-dot mst-dot-' + l[0] + '"></span>' + l[1] + '</button>';
+            }).join('') + '</div><div class="mst-tikz-filter">' +
+            STATUSES.map(function (s) {
+              return '<button type="button" class="mst-chip-btn' + (st.status === s[0] ? ' is-active' : '') + '" aria-pressed="' + (st.status === s[0]) + '" data-lt-status="' + s[0] + '">' + s[1] + '</button>';
+            }).join('') + '</div><div class="mst-col-switcher lt-cols" role="group" aria-label="Số cột">' +
+            [1, 2].map(function (n) { return '<button type="button" class="mst-col-btn' + (st.cols === n ? ' is-active' : '') + '" data-lt-cols="' + n + '">' + n + ' cột</button>'; }).join('') +
+          '</div></div>' +
+        '</div>' + body;
+      if (!st.loading && !st.error) finishCards(items, 'practice');
+    }
+
+    function availability() {
+      const c = { TN: 0, DS: 0, TLN: 0 };
+      st.questions.forEach(function (q) { if (canGrade(q)) c[typeOf(q)]++; });
+      return c;
+    }
+
+    function setupTotal() {
+      const have = availability();
+      return PARTS.reduce(function (s, p) { return s + Math.min(have[p[0]], st.want[p[0]] || 0); }, 0);
+    }
+
+    function renderSetup() {
+      const have = availability();
+      const hist = store.get('lichsu', []);
+      mainEl.innerHTML =
+        '<div class="mst-ribbon"><div class="mst-ribbon-row">' + menuBtnHtml() +
+          '<div class="lt-scope">Thi thử: ' + esc(scopeLabel()) + '</div>' +
+          '<button type="button" class="mst-util-btn" data-lt="practice"><i class="fa-solid fa-arrow-left"></i> Về luyện tập</button></div></div>' +
+        '<section class="lt-panel"><h3>Chọn đề</h3><div class="lt-presets">' +
+          PRESETS.map(function (p, i) {
+            const on = p.phut === st.minutes && PARTS.every(function (x) { return p.n[x[0]] === st.want[x[0]]; });
+            return '<button type="button" class="lt-preset' + (on ? ' is-active' : '') + '" aria-pressed="' + on + '" data-lt-preset="' + i + '"><strong>' + p.ten + '</strong><span>' + (p.n.TN + p.n.DS + p.n.TLN) + ' câu · ' + p.phut + ' phút</span></button>';
+          }).join('') + '</div>' +
+          '<div class="lt-fields">' +
+            PARTS.map(function (p) {
+              const name = TYPES.find(function (t) { return t[0] === p[0]; })[1];
+              return '<label>' + name + '<input type="number" inputmode="numeric" min="0" max="' + have[p[0]] + '" value="' + Math.min(have[p[0]], st.want[p[0]]) + '" data-lt-want="' + p[0] + '"><small>có ' + have[p[0]] + ' câu</small></label>';
+            }).join('') +
+            '<label>Thời gian<input type="number" inputmode="numeric" min="1" max="180" value="' + st.minutes + '" data-lt-minutes><small>phút</small></label>' +
+          '</div>' +
+          '<p class="mst-muted">Câu được chọn ngẫu nhiên trong mục đang mở. Muốn đề rộng hơn, chọn cả chương hoặc cả lớp trong mục lục. Điểm quy về thang 10; kết quả chỉ lưu trên máy này.</p>' +
+          '<button type="button" class="mst-util-btn is-primary lt-big" data-lt="start"></button>' +
+        '</section>' +
+        (hist.length ? '<section class="lt-panel"><h3>Các lần thi thử gần đây</h3><ul class="lt-hist">' + hist.slice(0, 8).map(function (h) {
+          return '<li><strong>' + vnNum(h.score) + '</strong><span>' + esc(h.scope) + '</span><small>' + h.n + ' câu · ' + new Date(h.at).toLocaleDateString('vi-VN') + '</small></li>';
+        }).join('') + '</ul></section>' : '');
+      syncStartBtn();
+    }
+
+    function syncStartBtn() {
+      const b = $('[data-lt="start"]');
+      if (!b) return;
+      const n = setupTotal();
+      b.disabled = n === 0;
+      b.innerHTML = n ? '<i class="fa-solid fa-play"></i> Bắt đầu làm ' + n + ' câu' : 'Chưa có câu nào để thi';
+    }
+
+    function partsHtml(questions, mode) {
+      let num = 0;
+      const items = [];
+      const html = PARTS.map(function (p) {
+        const qs = questions.filter(function (q) { return typeOf(q) === p[0]; });
+        if (!qs.length) return '';
+        return '<section class="mst-exam-section"><div class="mst-section-banner"><span>' + p[1] + '</span><span class="mst-section-count">' + qs.length + ' câu</span></div>' +
+          '<div class="mst-grid cols-1">' + qs.map(function (q) { num++; items.push({ q: q, num: num }); return cardHtml(q, num, mode); }).join('') + '</div></section>';
+      }).join('');
+      return { html: html, items: items };
+    }
+
+    function jumpHtml(items, cls) {
+      return '<div class="lt-jump">' + items.map(function (it) {
+        return '<button type="button" class="' + cls(it.q) + '" data-lt-jump="' + it.num + '" aria-label="Tới câu ' + it.num + '">' + it.num + '</button>';
+      }).join('') + '</div>';
+    }
+
+    function renderExam() {
+      const ex = st.exam;
+      const p = partsHtml(ex.questions, 'exam');
+      mainEl.innerHTML =
+        '<div class="mst-ribbon lt-exam-bar"><div class="mst-ribbon-row">' +
+          '<span class="lt-clock" data-lt-clock role="timer"></span>' +
+          '<span class="lt-scope">' + esc(ex.scope) + '</span>' +
+          '<span class="lt-submit" data-lt-submit-box></span></div>' +
+          jumpHtml(p.items, function (q) { return hasAnswer(q, ex.answers[q.id]) ? 'is-done' : ''; }) +
+        '</div>' + p.html;
+      finishCards(p.items, 'exam');
+      syncSubmit();
+      tick();
+      clearInterval(timer);
+      timer = setInterval(tick, 1000);
+    }
+
+    function syncSubmit() {
+      const box = $('[data-lt-submit-box]');
+      if (!box) return;
+      const left = st.exam.questions.filter(function (q) { return !hasAnswer(q, st.exam.answers[q.id]); }).length;
+      box.innerHTML = st.askSubmit
+        ? '<span>' + (left ? 'Còn ' + left + ' câu chưa làm. ' : '') + 'Nộp bài?</span>' +
+          '<button type="button" class="mst-util-btn" data-lt="cancel-submit">Làm tiếp</button>' +
+          '<button type="button" class="mst-util-btn is-primary" data-lt="submit">Nộp</button>'
+        : '<button type="button" class="mst-util-btn is-primary" data-lt="ask-submit"><i class="fa-solid fa-paper-plane"></i> Nộp bài</button>';
+    }
+
+    function tick() {
+      if (!alive || !st.exam) { clearInterval(timer); return; }
+      const left = st.exam.endsAt - Date.now();
+      if (left <= 0) { submit(true); return; }
+      const el = $('[data-lt-clock]');
+      if (el) {
+        el.innerHTML = '<i class="fa-solid fa-stopwatch"></i> ' + clock(left);
+        el.classList.toggle('is-late', left < 60000);
+      }
+    }
+
+    function startExam() {
+      const qs = pickExam(st.questions, st.want);
+      if (!qs.length) return;
+      const now = Date.now();
+      st.exam = { scope: scopeLabel(), questions: qs, answers: {}, startedAt: now, endsAt: now + st.minutes * 60000 };
+      st.askSubmit = false;
+      store.set('lam', null);
+      store.set('de', { scope: st.exam.scope, questions: qs, startedAt: now, endsAt: st.exam.endsAt });
+      go('exam');
+    }
+
+    function submit(late) {
+      const ex = st.exam;
+      if (!ex) return;
+      clearInterval(timer);
+      const g = gradeExam(ex.questions, ex.answers);
+      ex.questions.forEach(function (q) { if (hasAnswer(q, ex.answers[q.id])) done[q.id] = gradeOne(q, ex.answers[q.id]).ok ? 1 : 0; });
+      store.set('ketqua', done);
+      store.set('lichsu', [{ at: Date.now(), scope: ex.scope, score: g.score, n: ex.questions.length }].concat(store.get('lichsu', [])).slice(0, HISTORY_MAX));
+      store.set('de', null);
+      store.set('lam', null);
+      st.result = {
+        scope: ex.scope, questions: ex.questions, answers: ex.answers, score: g.score, parts: g.parts, late: Boolean(late),
+        minutes: Math.max(1, Math.round((Math.min(Date.now(), ex.endsAt) - ex.startedAt) / 60000))
+      };
+      st.exam = null;
+      st.askSubmit = false;
+      go('result');
+    }
+
+    function renderResult() {
+      const r = st.result;
+      const p = partsHtml(r.questions, 'result');
+      mainEl.innerHTML =
+        '<section class="lt-panel lt-result"><div class="lt-score"><strong>' + vnNum(r.score) + '</strong><span>/ 10</span></div>' +
+          '<div><h3>' + (r.late ? 'Hết giờ, bài đã được nộp' : 'Đã nộp bài') + '</h3><p class="mst-muted">' + esc(r.scope) + ' · làm trong ' + r.minutes + ' phút</p><ul>' +
+            PARTS.filter(function (x) { return r.parts[x[0]]; }).map(function (x) {
+              const v = r.parts[x[0]];
+              return '<li>' + x[1] + ': đúng trọn <strong>' + v.ok + '/' + v.n + '</strong> câu</li>';
+            }).join('') + '</ul></div>' +
+          '<div class="lt-result-actions"><button type="button" class="mst-util-btn is-primary" data-lt="setup">Làm đề khác</button>' +
+            '<button type="button" class="mst-util-btn" data-lt="practice">Về luyện tập</button></div>' +
+          jumpHtml(p.items, function (q) { return gradeOne(q, r.answers[q.id]).ok ? 'is-ok' : 'is-bad'; }) +
+        '</section>' + p.html;
+      finishCards(p.items, 'result');
+    }
+
+    function render() {
+      if (!alive) return;
+      if (st.view !== 'exam') clearInterval(timer);
+      syncMenu();
+      if (st.view === 'exam' && st.exam) renderExam();
+      else if (st.view === 'result' && st.result) renderResult();
+      else if (st.view === 'setup' && !st.loading && !st.error) renderSetup();
+      else { if (st.view !== 'setup') st.view = 'practice'; renderPractice(); }
+    }
+
+    function go(view) {
+      st.view = view;
+      render();
+      if (container.scrollIntoView) container.scrollIntoView({ block: 'start' });
+    }
+
+    async function load() {
+      const id = ++loadId;
+      const key = st.sel;
+      st.loading = true;
+      st.error = '';
+      render();
+      try {
+        const path = findPath(st.menu, key);
+        const chapters = path[1] ? [path[1]] : path[0].groups.reduce(function (a, g) { return a.concat(g.chapters); }, []);
+        const files = chapters.reduce(function (a, c) { return a.concat(c.shardIds); }, []);
+        const parts = await Promise.all(files.map(function (f) { return Bank.fetchShard(baseDir + '/' + (st.shardFiles[f] || ('shards/' + f + '.json'))); }));
+        if (!alive || id !== loadId) return;
+        st.questions = parts.reduce(function (a, x) { return a.concat(x); }, []).filter(function (q) { return matchesKey(q, key); });
+      } catch (_) {
+        if (!alive || id !== loadId) return;
+        st.questions = [];
+        st.error = 'Không tải được câu hỏi. Kiểm tra mạng rồi thử lại.';
+      }
+      st.loading = false;
+      render();
+    }
+
+    function pick(key) {
+      st.sel = key;
+      st.page = 1;
+      st.drawer = false;
+      if (st.view !== 'setup') st.view = 'practice';
+      st.open[key] = true;
+      renderMenu();
+      load();
+    }
+
+    async function boot() {
+      st.loading = true;
+      st.error = '';
+      render();
+      try {
+        const manifest = await Bank.fetchManifest(manifestUrl);
+        if (!alive) return;
+        st.menu = buildMenu(manifest);
+        (manifest.shards || []).forEach(function (s) { st.shardFiles[s.id] = s.file; });
+        const g = st.menu.find(function (x) { return x.num === Number(o.grade); }) || st.menu[0];
+        if (!g) throw new Error('trống');
+        const ch = g.groups[0] && g.groups[0].chapters[0];
+        st.open[g.key] = true;
+        st.sel = ch ? ch.key : g.key;
+        st.open[st.sel] = true;
+        renderMenu();
+        await load();
+      } catch (_) {
+        if (!alive) return;
+        st.loading = false;
+        st.error = 'Không tải được kho câu hỏi. Kiểm tra mạng rồi thử lại.';
+        render();
+      }
+    }
+
+    // ---------- Sự kiện ----------
+
+    function setAnswer(card, q, a) {
+      if (st.view === 'exam') {
+        st.exam.answers[q.id] = a;
+        store.set('lam', st.exam.answers);
+        const b = $('[data-lt-jump="' + card.getAttribute('data-lt-num') + '"]');
+        if (b) b.classList.toggle('is-done', hasAnswer(q, a));
+        if (st.askSubmit) syncSubmit();
+      } else {
+        st.answers[q.id] = a;
+      }
+    }
+
+    function flash(card, text) {
+      const n = card.querySelector('.lt-note');
+      if (n) n.innerHTML = '<strong class="lt-bad">' + esc(text) + '</strong>';
+    }
+
+    const actions = {
+      menu: function () { if (isNarrow()) st.drawer = !st.drawer; else st.menuHidden = !st.menuHidden; syncMenu(); },
+      drawer: function () { st.drawer = false; syncMenu(); },
+      'open-all': function () {
+        // Mở tới cấp bài của lớp đang chọn; mở tất cả các lớp một lúc thì quá dài
+        const g = findPath(st.menu || [], st.sel)[0];
+        if (!g) return;
+        st.open[g.key] = true;
+        g.groups.forEach(function (gr) { gr.chapters.forEach(function (c) { st.open[c.key] = true; c.lessons.forEach(function (l) { st.open[l.key] = true; }); }); });
+        renderMenu();
+      },
+      'close-all': function () { st.open = {}; renderMenu(); },
+      retry: function () { if (st.menu) load(); else boot(); },
+      setup: function () { if (st.exam) go('exam'); else go('setup'); },
+      practice: function () { go('practice'); },
+      resume: function () { go('exam'); },
+      start: startExam,
+      'ask-submit': function () { st.askSubmit = true; syncSubmit(); },
+      'cancel-submit': function () { st.askSubmit = false; syncSubmit(); },
+      submit: function () { submit(false); }
+    };
+
+    function onClick(ev) {
+      const at = function (name) { const el = ev.target.closest('[' + name + ']'); return el && container.contains(el) && !el.disabled ? el : null; };
+      let el;
+      if ((el = at('data-lt'))) { actions[el.getAttribute('data-lt')](); return; }
+      if ((el = at('data-lt-toggle'))) {
+        const k = el.getAttribute('data-lt-toggle');
+        st.open[k] = !st.open[k];
+        renderMenu();
+        const back = treeEl.querySelector('[data-lt-toggle="' + k + '"]');
+        if (back) back.focus();
+        return;
+      }
+      if ((el = at('data-lt-pick'))) {
+        const k = el.getAttribute('data-lt-pick');
+        // Bấm lại đúng mục đang chọn thì mở / thu gọn nó
+        if (k === st.sel && !st.error) { st.open[k] = !st.open[k]; renderMenu(); } else pick(k);
+        return;
+      }
+      if ((el = at('data-lt-type'))) { st.type = el.getAttribute('data-lt-type'); st.page = 1; render(); return; }
+      if ((el = at('data-lt-level'))) { const k = el.getAttribute('data-lt-level'); st.levels[k] = !st.levels[k]; st.page = 1; render(); return; }
+      if ((el = at('data-lt-status'))) { st.status = el.getAttribute('data-lt-status'); st.checked = {}; st.shown = {}; st.answers = {}; st.page = 1; render(); return; }
+      if ((el = at('data-lt-cols'))) { st.cols = Number(el.getAttribute('data-lt-cols')); render(); return; }
+      if ((el = at('data-lt-page'))) { st.page = Number(el.getAttribute('data-lt-page')); go('practice'); return; }
+      if ((el = at('data-lt-preset'))) { const p = PRESETS[el.getAttribute('data-lt-preset')]; st.want = Object.assign({}, p.n); st.minutes = p.phut; render(); return; }
+      if ((el = at('data-lt-jump'))) {
+        const target = $('.mst-qcard[data-lt-num="' + el.getAttribute('data-lt-jump') + '"]');
+        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+
+      const card = ev.target.closest('.mst-qcard');
+      const q = card && questionOf(card);
+      if (!q || st.view === 'result') return;
+      const locked = st.view === 'practice' && st.checked[q.id];
+      if (at('data-lt-check')) {
+        const a = st.answers[q.id];
+        if (!hasAnswer(q, a)) { flash(card, 'Hãy trả lời trước khi kiểm tra.'); return; }
+        done[q.id] = gradeOne(q, a).ok ? 1 : 0;
+        store.set('ketqua', done);
+        st.checked[q.id] = true;
+        st.shown[q.id] = true;
+        refreshCard(card, q);
+        const pr = $('[data-lt-progress]');
+        if (pr) pr.innerHTML = progressHtml();
+        return;
+      }
+      if (at('data-lt-redo')) { delete st.checked[q.id]; delete st.shown[q.id]; delete st.answers[q.id]; refreshCard(card, q); return; }
+      if (at('data-lt-sol')) { st.shown[q.id] = !st.shown[q.id]; refreshCard(card, q); return; }
+      if (locked) return;
+      if ((el = at('data-mst-opt')) && el.classList.contains('is-interactive')) {
+        card.querySelectorAll('[data-mst-opt]').forEach(function (x) { x.classList.toggle('is-selected', x === el); });
+        setAnswer(card, q, el.getAttribute('data-mst-opt'));
+        return;
+      }
+      if ((el = at('data-mst-tf-sub'))) {
+        const old = st.view === 'exam' ? st.exam.answers[q.id] : st.answers[q.id];
+        const a = Object.assign({}, old);
+        a[el.getAttribute('data-mst-tf-sub')] = el.getAttribute('data-mst-tf-val') === 'true';
+        el.parentNode.querySelectorAll('[data-mst-tf-sub]').forEach(function (x) { x.classList.toggle('is-selected', x === el); });
+        setAnswer(card, q, a);
+      }
+    }
+
+    function onInput(ev) {
+      const t = ev.target;
+      if (t.hasAttribute('data-lt-menu-query')) { st.menuQuery = t.value; renderMenu(); return; }
+      if (t.hasAttribute('data-lt-want')) {
+        st.want[t.getAttribute('data-lt-want')] = Math.min(Number(t.max), Math.max(0, Math.floor(Number(t.value)) || 0));
+        syncStartBtn();
+        return;
+      }
+      if (t.hasAttribute('data-lt-minutes')) { st.minutes = Math.min(180, Math.max(1, Math.floor(Number(t.value)) || 1)); return; }
+      if (t.hasAttribute('data-mst-sa-input') && st.view !== 'result') {
+        const card = t.closest('.mst-qcard');
+        const q = questionOf(card);
+        if (q && !(st.view === 'practice' && st.checked[q.id])) setAnswer(card, q, t.value);
+      }
+    }
+
+    function onKey(ev) {
+      if (ev.key === 'Escape' && st.drawer) { actions.drawer(); return; }
+      if (ev.key === 'Enter' && ev.target.hasAttribute('data-mst-sa-input') && st.view === 'practice') {
+        const b = ev.target.closest('.mst-qcard').querySelector('[data-lt-check]');
+        if (b) b.click();
+        return;
+      }
+      if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.classList.contains('mst-opt-tile')) { ev.preventDefault(); ev.target.click(); }
+    }
+
+    container.addEventListener('click', onClick);
+    container.addEventListener('input', onInput);
+    container.addEventListener('keydown', onKey);
+
+    // Tải lại trang giữa lúc thi: lấy lại đề và câu trả lời đã lưu
+    if (!st.exam) {
+      const saved = store.get('de', null);
+      if (saved && Array.isArray(saved.questions) && saved.questions.length && saved.endsAt) {
+        st.exam = Object.assign(saved, { answers: store.get('lam', {}) });
+        st.view = 'exam';
+      }
+    }
+    if (st.menu) {
+      renderMenu();
+      if (st.loading || st.error) load(); else render();
+    } else {
+      boot();
+    }
+    if (st.exam && st.exam.endsAt <= Date.now()) submit(true);
+
+    return {
+      refresh: render,
+      /** Trang chính hỏi trước khi tự vẽ lại, để không cắt ngang lúc đang làm bài */
+      isBusy: function () { return st.view === 'exam' && Boolean(st.exam); },
+      destroy: function () {
+        alive = false;
+        clearInterval(timer);
+        container.removeEventListener('click', onClick);
+        container.removeEventListener('input', onInput);
+        container.removeEventListener('keydown', onKey);
+      }
+    };
+  }
+
+  return {
+    mount: mount, buildMenu: buildMenu, findPath: findPath, matchesKey: matchesKey,
+    canGrade: canGrade, gradeOne: gradeOne, gradeExam: gradeExam, pickExam: pickExam,
+    forget: function () { _memory.clear(); }
+  };
+}));

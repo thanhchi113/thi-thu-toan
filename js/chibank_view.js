@@ -314,7 +314,8 @@
       const tree = state.manifest && state.manifest.tree;
       if (tree && typeof tree === 'object') {
         map.forEach(function (chap, key) {
-          const treeNode = tree[key] || (tree[gradeCode] && tree[gradeCode][key]);
+          const subject = tree[gradeCode] && tree[gradeCode].subjects && tree[gradeCode].subjects[chap.subject];
+          const treeNode = tree[key] || (subject && subject.chapters && subject.chapters[key]);
           if (treeNode && treeNode.lessons && typeof treeNode.lessons === 'object') {
             Object.keys(treeNode.lessons).forEach(function (lsKey) {
               const lsVal = treeNode.lessons[lsKey];
@@ -465,7 +466,7 @@
             '</button>' +
             visibleChapters.map(function (ch) {
               const isSelected = !state.texPreviewMode && state.selectedChapterKey === ch.key && !state.selectedLessonKey;
-              const isExpanded = Boolean(state.expandedChapters[ch.key]) || state.selectedChapterKey === ch.key;
+              const isExpanded = Boolean(state.expandedChapters[ch.key]);
               const hasLessons = ch.lessons.length > 0;
               return (
                 '<div class="mst-tree-group">' +
@@ -764,10 +765,16 @@
       const chapBtn = t.closest('[data-cb-chapter]');
       if (chapBtn) {
         const chKey = chapBtn.getAttribute('data-cb-chapter');
+        const wasOpen = Boolean(state.expandedChapters[chKey]);
+        state.expandedChapters[chKey] = !wasOpen;
+        // Bấm lại chương đang xem chỉ để mở / thu gọn, không tải lại câu hỏi
+        if (!state.texPreviewMode && state.selectedChapterKey === chKey && !state.selectedLessonKey && chKey !== 'ALL') {
+          render();
+          return;
+        }
         state.texPreviewMode = false;
         state.selectedChapterKey = chKey;
         state.selectedLessonKey = '';
-        state.expandedChapters[chKey] = !state.expandedChapters[chKey];
         state.mobileSidebarOpen = false;
         loadCurrentSelectionQuestions();
         return;
