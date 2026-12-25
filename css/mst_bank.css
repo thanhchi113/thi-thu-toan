@@ -1,0 +1,2496 @@
+/* ==========================================================================
+   MST BANK & INTERACTIVE QUESTION CARD SYSTEM (css/mst_bank.css)
+   Harmonized: bank.mst.edu.vn academic precision + Ch1 Math (#0a5149 / #b50415)
+   Supports: Light (default), Dark ([data-theme="dark"] / .theme-dark), Sepia
+   ========================================================================== */
+
+:root {
+  /* Core Ch1 Math x MST Bank Academic Tokens */
+  --mst-teal: #1d574f;
+  --mst-teal-deep: #0a5149;
+  --mst-teal-hover: #14443d;
+  --mst-teal-soft: #eaf3f1;
+  --mst-teal-border: #a7cbc4;
+  --mst-teal-ring: rgba(10, 81, 73, 0.22);
+
+  --mst-crimson: #b50415;
+  --mst-crimson-soft: #fef2f2;
+  --mst-crimson-border: #fecaca;
+  --mst-crimson-text: #991b1b;
+
+  --mst-emerald: #059669;
+  --mst-emerald-soft: #ecfdf5;
+  --mst-emerald-border: #a7f3d0;
+  --mst-emerald-text: #065f46;
+
+  --mst-ground: #f3f6f5;
+  --mst-surface: #ffffff;
+  --mst-raised: #f6f9f8;
+  --mst-raised-hover: #ecf3f1;
+  --mst-border: #cbd4d2;
+  --mst-border-soft: #dce5e3;
+
+  --mst-text: #132623;
+  --mst-text-2: #38504c;
+  --mst-muted: #5a726d;
+
+  /* Cognitive Level Dots (NB / TH / VD / VDC) */
+  --mst-dot-n: #10b981;
+  --mst-dot-h: #0284c7;
+  --mst-dot-v: #d97706;
+  --mst-dot-c: #dc2626;
+
+  /* Geometry & Elevation */
+  --mst-radius-card: 10px;
+  --mst-radius-tile: 8px;
+  --mst-radius-control: 6px;
+  --mst-shadow-card: 0 1px 2px rgba(10, 81, 73, 0.05), 0 6px 18px rgba(10, 81, 73, 0.04);
+  --mst-shadow-hover: 0 2px 6px rgba(10, 81, 73, 0.08), 0 12px 24px -6px rgba(10, 81, 73, 0.11);
+  --mst-shadow-float: 0 16px 38px -8px rgba(6, 54, 48, 0.28), 0 4px 12px rgba(6, 54, 48, 0.1);
+}
+
+/* Sepia Mode Tokens */
+html[data-theme="sepia"],
+body[data-theme="sepia"],
+.theme-sepia {
+  --mst-teal: #1d574f;
+  --mst-teal-deep: #0a5149;
+  --mst-teal-hover: #14443d;
+  --mst-teal-soft: #e7eee8;
+  --mst-teal-border: #a9c4ba;
+  --mst-teal-ring: rgba(10, 81, 73, 0.2);
+
+  --mst-ground: #f4ecd8;
+  --mst-surface: #fdf9f0;
+  --mst-raised: #f5edd9;
+  --mst-raised-hover: #ece0c4;
+  --mst-border: #d4c3a4;
+  --mst-border-soft: #e4d6ba;
+
+  --mst-text: #241b10;
+  --mst-text-2: #463622;
+  --mst-muted: #6b563c;
+
+  --mst-shadow-card: 0 1px 2px rgba(68, 48, 22, 0.06), 0 5px 14px rgba(68, 48, 22, 0.04);
+  --mst-shadow-hover: 0 3px 8px rgba(68, 48, 22, 0.09), 0 10px 22px -6px rgba(68, 48, 22, 0.12);
+}
+
+/* Dark Mode Tokens */
+html[data-theme="dark"],
+body[data-theme="dark"],
+.theme-dark {
+  --mst-teal: #154d45;
+  --mst-teal-deep: #2dd4bf;
+  --mst-teal-hover: #1d645a;
+  --mst-teal-soft: rgba(25, 133, 120, 0.18);
+  --mst-teal-border: rgba(45, 212, 191, 0.35);
+  --mst-teal-ring: rgba(45, 212, 191, 0.28);
+
+  --mst-crimson: #f87171;
+  --mst-crimson-soft: rgba(244, 63, 94, 0.16);
+  --mst-crimson-border: rgba(251, 113, 133, 0.42);
+  --mst-crimson-text: #fda4af;
+
+  --mst-emerald: #34d399;
+  --mst-emerald-soft: rgba(16, 185, 129, 0.16);
+  --mst-emerald-border: rgba(52, 211, 153, 0.42);
+  --mst-emerald-text: #6ee7b7;
+
+  --mst-ground: #0b1120;
+  --mst-surface: #131c31;
+  --mst-raised: #18233c;
+  --mst-raised-hover: #1f2e4d;
+  --mst-border: #283652;
+  --mst-border-soft: #1f2b44;
+
+  --mst-text: #f1f5f9;
+  --mst-text-2: #cbd5e1;
+  --mst-muted: #94a3b8;
+
+  --mst-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 6px 18px rgba(0, 0, 0, 0.24);
+  --mst-shadow-hover: 0 4px 12px rgba(0, 0, 0, 0.45), 0 14px 28px -8px rgba(0, 0, 0, 0.38);
+  --mst-shadow-float: 0 18px 42px -6px rgba(0, 0, 0, 0.68);
+}
+
+/* ==========================================================================
+   1. WORKSPACE SHELL & CURRICULUM SIDEBAR
+   ========================================================================== */
+.mst-workspace {
+  display: grid;
+  grid-template-columns: 264px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  width: 100%;
+  min-width: 0;
+  color: var(--mst-text);
+  font-family: var(--font-main, 'Be Vietnam Pro', system-ui, sans-serif);
+}
+
+.mst-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mst-sidebar {
+  position: sticky;
+  top: 76px;
+  max-height: calc(100vh - 92px);
+  overflow-y: auto;
+  background: var(--mst-surface);
+  border: 1px solid var(--mst-border);
+  border-radius: var(--mst-radius-card);
+  padding: 12px;
+  box-shadow: var(--mst-shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mst-sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--mst-border-soft);
+}
+
+.mst-sidebar-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--mst-text);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mst-sidebar-close {
+  display: none;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--mst-radius-control);
+  border: 1px solid var(--mst-border);
+  background: var(--mst-raised);
+  color: var(--mst-text);
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.mst-sidebar-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: rgba(6, 20, 18, 0.52);
+  backdrop-filter: blur(2px);
+}
+
+.mst-sidebar-backdrop.is-open {
+  display: block;
+}
+
+.mst-sidebar-toggle {
+  display: none;
+}
+
+/* Band Switcher (THPT 10-12 / THCS 6-9) */
+.mst-band-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  background: var(--mst-raised);
+  border: 1px solid var(--mst-border-soft);
+  border-radius: var(--mst-radius-tile);
+}
+
+.mst-band-tab {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--mst-radius-control);
+  background: transparent;
+  color: var(--mst-text-2);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.mst-band-tab:hover {
+  color: var(--mst-text);
+  background: var(--mst-raised-hover);
+}
+
+.mst-band-tab.is-active {
+  background: var(--mst-surface);
+  color: var(--mst-teal-deep);
+  border-color: var(--mst-border);
+  box-shadow: 0 1px 2px rgba(10, 81, 73, 0.08);
+}
+
+/* Grade Pills (Khối 12, 11, 10 / 9, 8, 7, 6) */
+.mst-grade-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.mst-grade-pill {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: var(--mst-radius-control);
+  border: 1px solid var(--mst-border);
+  background: var(--mst-surface);
+  color: var(--mst-text-2);
+  font-size: 11.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.mst-grade-pill:hover {
+  border-color: var(--mst-teal);
+  color: var(--mst-teal-deep);
+  background: var(--mst-teal-soft);
+}
+
+.mst-grade-pill.is-active {
+  background: var(--mst-teal);
+  border-color: var(--mst-teal);
+  color: #ffffff;
+}
+
+.mst-grade-pill .mst-tree-count {
+  color: inherit;
+  opacity: 0.78;
+}
+
+/* Sidebar Tree Search (works both as wrapper div or direct input) */
+.mst-tree-search-wrap,
+div.mst-tree-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+div.mst-tree-search > i,
+.mst-tree-search-icon {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 11px;
+  color: var(--mst-muted);
+  pointer-events: none;
+}
+
+input.mst-tree-search,
+div.mst-tree-search > input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px 0 30px;
+  border-radius: var(--mst-radius-control);
+  border: 1px solid var(--mst-border);
+  background: var(--mst-raised);
+  color: var(--mst-text);
+  font-size: 12px;
+  outline: none;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+}
+
+input.mst-tree-search:focus,
+div.mst-tree-search > input:focus {
+  background: var(--mst-surface);
+  border-color: var(--mst-teal);
+  box-shadow: 0 0 0 3px var(--mst-teal-ring);
+}
+
+/* Curriculum Tree Nodes */
+.mst-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mst-tree-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mst-tree-children {
+  margin-left: 10px;
+  padding-left: 8px;
+  border-left: 1px solid var(--mst-border-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+  margin-bottom: 4px;
+}
+
+.mst-tree-node {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--mst-radius-control);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--mst-text-2);
+  font-size: 12.5px;
+  line-height: 1.38;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.mst-tree-node:hover {
+  background: var(--mst-raised);
+  color: var(--mst-text);
+}
+
+.mst-tree-node.is-chapter {
+  font-weight: 700;
+  color: var(--mst-text);
+  padding: 7px 8px;
+}
+
+.mst-tree-node.is-lesson {
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.mst-tree-node.is-topic {
+  font-size: 11.8px;
+  padding: 5px 8px;
+}
+
+.mst-tree-node.is-active {
+  background: var(--mst-teal-soft);
+  border-color: var(--mst-teal-border);
+  color: var(--mst-teal-deep);
+  font-weight: 700;
+}
+
+.mst-tree-label {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.mst-tree-caret {
+  width: 12px;
+  flex-shrink: 0;
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--mst-muted);
+  transition: transform 0.14s ease;
+}
+
+.mst-tree-node.is-expanded .mst-tree-caret {
+  transform: rotate(90deg);
+}
+
+.mst-tree-count {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--mst-muted);
+  padding-top: 1px;
+}
+
+.mst-tree-node.is-active .mst-tree-count {
+  color: var(--mst-teal-deep);
+}
+
+/* ==========================================================================
+   2. HEADER BAR & UNIFIED FILTER RIBBON
+   ========================================================================== */
+.mst-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mst-header-title-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.mst-header-title {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--mst-text);
+  letter-spacing: -0.015em;
+  margin: 0;
+}
+
+.mst-header-meta {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--mst-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.mst-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mst-ribbon {
+  background: var(--mst-surface);
+  border: 1px solid var(--mst-border);
+  border-radius: var(--mst-radius-card);
+  padding: 9px 12px;
+  box-shadow: var(--mst-shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mst-ribbon-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mst-ribbon-row + .mst-ribbon-row {
+  padding-top: 8px;
+  border-top: 1px solid var(--mst-border-soft);
+}
+
+/* Type Tabs */
+.mst-type-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.mst-type-tab {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--mst-radius-control);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--mst-text-2);
+  font-size: 12.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.mst-type-tab:hover {
+  background: var(--mst-raised);
+  color: var(--mst-text);
+}
+
+.mst-type-tab.is-active {
+  background: var(--mst-teal-soft);
+  border-color: var(--mst-teal-border);
+  color: var(--mst-teal-deep);
+}
+
+.mst-type-count {
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--mst-muted);
+}
+
+.mst-type-tab.is-active .mst-type-count {
+  color: var(--mst-teal-deep);
+}
+
+/* Cognitive Level Chips & Colored Dots */
+.mst-level-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mst-level-chip {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: var(--mst-radius-control);
+  border: 1px solid var(--mst-border-soft);
+  background: var(--mst-raised);
+  color: var(--mst-text-2);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  transition: all 0.14s ease;
+}
+
+.mst-level-chip:hover {
+  border-color: var(--mst-teal);
+  color: var(--mst-text);
+  background: var(--mst-surface);
+}
+
+.mst-level-chip.is-active {
+  background: var(--mst-teal);
+  border-color: var(--mst-teal);
+  color: #ffffff;
+}
+
+.mst-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.mst-dot-N { background-color: var(--mst-dot-n); }
+.mst-dot-H { background-color: var(--mst-dot-h); }
+.mst-dot-V { background-color: var(--mst-dot-v); }
+.mst-dot-C { background-color: var(--mst-dot-c); }
+
+/* Filter Pills (Có hình / Không hình) */
+.mst-filter-pill {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: var(--mst-radius-control);
+  border: 1px solid var(--mst-border);
+  background: var(--mst-surface);
+  color: var(--mst-text-2);
+  font-size: 11.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.mst-filter-pill:hover {
+  border-color: var(--mst-teal);
+  color: var(--mst-teal-deep);
+}
+
+.mst-filter-pill.is-active {
+  background: var(--mst-teal);
+  border-color: var(--mst-teal);
+  color: #ffffff;
+}
+
+/* Search Input in Ribbon */
+.mst-search-box {
+  position: relative;
+  flex: 1 1 190px;
+  max-width: 300px;
+  min-width: 150px;
+}
+
+.mst-search-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 28px 0 28px;
+  border-radius: var(--mst-radius-control);
+  border: 1px solid var(--mst-border);
+  background: var(--mst-raised);
+  color: var(--mst-text);
+  font-size: 12px;
+  outline: none;
+  transition: all 0.14s ease;
+}
+
+.mst-search-input:focus {
+  background: var(--mst-surface);
+  border-color: var(--mst-teal);
+  box-shadow: 0 0 0 3px var(--mst-teal-ring);
+}
+
+.mst-search-icon,
+.mst-search-box > i {
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 11px;
+  color: var(--mst-muted);
+  pointer-events: none;
+}
+
+.mst-search-kbd {
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--mst-muted);
+  background: var(--mst-surface);
+  border: 1px solid var(--mst-border);
+  border-radius: 4px;
+  padding: 0 4px;
+  line-height: 16px;
+  pointer-events: none;
+}
+
+/* Density Segmented Control (3 cột / 2 cột / 1 cột) */
+.mst-density-group {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--mst-radius-tile);
+  background: var(--mst-raised);
+  border: 1px solid var(--mst-border);
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.mst-density-btn {
+  height: 26px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--mst-text-2);
+  font-size: 11.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.mst-density-btn:hover {
+  color: var(--mst-text);
+  background: var(--mst-raised-hover);
+}
+
+.mst-density-btn.is-active {
+  background: var(--mst-teal);
+  color: #ffffff;
+}
+
+/* ==========================================================================
+   3. QUESTION CARD GRID & CARD ANATOMY (.mst-grid, .mst-qcard)
+   ========================================================================== */
+.mst-grid {
+  display: grid;
+  gap: 12px;
+  align-items: start;
+}
+
+.mst-grid.cols-1 {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.mst-grid.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.mst-grid.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.mst-qcard {
+  background: var(--mst-surface);
+  border: 1px solid var(--mst-border);
+  border-radius: var(--mst-radius-card);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  box-shadow: var(--mst-shadow-card);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+
+.mst-qcard:hover {
+  border-color: var(--mst-teal);
+  box-shadow: var(--mst-shadow-hover);
+}
+
+.mst-qcard.is-picked,
+.mst-qcard.is-selected-basket {
+  border-color: var(--mst-teal);
+  box-shadow: 0 0 0 2px var(--mst-teal-ring), var(--mst-shadow-card);
+}
+
+/* Solid Forest-Teal Compact Header Strip */
+.mst-qcard-head {
+  background: var(--mst-teal);
+  color: #ffffff;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+}
+
+.mst-qnum {
+  font-size: 13px;
+  font-weight: 800;
+  color: #ffffff;
+  white-space: nowrap;
+  flex-shrink: 0;
+  letter-spacing: -0.01em;
+}
+
+.mst-level-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mst-qtrail,
+.mst-qtopic {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.86);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-left: 1px solid rgba(255, 255, 255, 0.25);
+  padding-left: 8px;
+}
+
+.mst-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.mst-head-icon-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, transform 0.12s ease;
+}
+
+.mst-head-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+.mst-head-icon-btn:active {
+  transform: translateY(1px);
+}
+
+.mst-head-icon-btn.is-active {
+  background: #ffffff;
+  color: var(--mst-teal);
+  border-color: #ffffff;
+}
+
+/* Card Body & KaTeX Typography */
+.mst-qcard-body {
+  padding: 13px 14px;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--mst-text);
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.mst-qcard-body p {
+  margin: 0 0 0.45em 0;
+}
+
+.mst-qcard-body p:last-child {
+  margin-bottom: 0;
+}
+
+.mst-qcard-body .katex {
+  font-size: 1.04em;
+}
+
+.mst-qcard-body .katex-display {
+  margin: 0.5em 0;
+  padding: 4px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.mst-qcard-body ul,
+.mst-qcard-body ol {
+  margin: 0.4em 0 0.4em 1.25em;
+  padding: 0;
+}
+
+.mst-qcard-body li {
+  margin-bottom: 0.25em;
+}
+
+.mst-qcard-body table,
+.mst-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 10px 0;
+  font-size: 13px;
+  background: var(--mst-surface);
+  border: 1px solid var(--mst-border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.mst-qcard-body th,
+.mst-qcard-body td,
+.mst-table th,
+.mst-table td {
+  border: 1px solid var(--mst-border);
+  padding: 6px 8px;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.mst-qcard-body th,
+.mst-table th {
+  background: var(--mst-raised);
+  font-weight: 700;
+  color: var(--mst-text);
+}
+
+/* Responsive \immini 2-Column Text + Figure Layout */
+.mst-immini {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  margin: 4px 0;
+}
+
+.mst-immini-left {
+  flex: 1 1 56%;
+  min-width: 0;
+}
+
+.mst-immini-right {
+  flex: 0 1 42%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.mst-grid.cols-3 .mst-immini {
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mst-grid.cols-3 .mst-immini-right {
+  width: 100%;
+}
+
+/* Figure Frame & Zoom Button */
+.mst-fig-box {
+  position: relative;
+  margin: 8px auto;
+  padding: 10px;
+  background: #ffffff;
+  border: 1px solid var(--mst-border-soft);
+  border-radius: var(--mst-radius-tile);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  overflow: hidden;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.mst-fig-box:hover {
+  border-color: var(--mst-teal);
+  box-shadow: 0 2px 10px rgba(10, 81, 73, 0.08);
+}
+
+.mst-fig-box img,
+.mst-fig-box svg {
+  max-width: 100%;
+  max-height: 250px;
+  width: auto;
+  height: auto;
+  display: block;
+  object-fit: contain;
+}
+
+.mst-fig-zoom {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--mst-radius-control);
+  border: 1px solid #cbd4d2;
+  background: rgba(255, 255, 255, 0.94);
+  color: #1d574f;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11.5px;
+  cursor: pointer;
+  opacity: 0.85;
+  transition: all 0.14s ease;
+}
+
+.mst-fig-box:hover .mst-fig-zoom,
+.mst-fig-zoom:focus-visible {
+  opacity: 1;
+}
+
+.mst-fig-zoom:hover {
+  background: #1d574f;
+  border-color: #1d574f;
+  color: #ffffff;
+}
+
+/* TikZ Fallback Pill */
+.mst-tikz-fallback {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 11px;
+  margin: 8px 0;
+  border-radius: var(--mst-radius-control);
+  background: var(--mst-raised);
+  border: 1px dashed var(--mst-border);
+  color: var(--mst-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.mst-tikz-fallback button {
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--mst-border);
+  background: var(--mst-surface);
+  color: var(--mst-teal-deep);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* ==========================================================================
+   4. CHOICES (TN / DS / TLN / TL)
+   ========================================================================== */
+
+/* Part I: 4-Choice Multiple Choice Grid */
+.mst-opts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.mst-grid.cols-3 .mst-opts-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.mst-opt-tile {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 8px 10px;
+  border-radius: var(--mst-radius-tile);
+  background: var(--mst-raised);
+  border: 1px solid var(--mst-border-soft);
+  color: var(--mst-text);
+  font-size: 13.5px;
+  line-height: 1.5;
+  text-align: left;
+  min-width: 0;
+  transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, transform 0.12s ease;
+}
+
+.mst-opt-tile[role="button"],
+button.mst-opt-tile,
+.mst-opt-tile.is-interactive {
+  cursor: pointer;
+}
+
+.mst-opt-tile[role="button"]:hover,
+button.mst-opt-tile:hover,
+.mst-opt-tile.is-interactive:hover {
+  background: var(--mst-raised-hover);
+  border-color: var(--mst-teal);
+}
+
+.mst-opt-tile[role="button"]:active,
+button.mst-opt-tile:active,
+.mst-opt-tile.is-interactive:active {
+  transform: translateY(1px);
+}
+
+.mst-opt-key {
+  font-weight: 800;
+  color: var(--mst-teal-deep);
+  flex-shrink: 0;
+}
+
+.mst-opt-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.mst-opt-tile.is-selected {
+  background: var(--mst-teal-soft);
+  border-color: var(--mst-teal);
+  box-shadow: 0 0 0 2px var(--mst-teal-ring);
+}
+
+.mst-opt-tile.is-correct {
+  background: var(--mst-emerald-soft);
+  border-color: var(--mst-emerald);
+  box-shadow: inset 0 0 0 1px var(--mst-emerald-border);
+}
+
+.mst-opt-tile.is-correct .mst-opt-key {
+  color: var(--mst-emerald-text);
+}
+
+.mst-opt-tile.is-wrong {
+  background: var(--mst-crimson-soft);
+  border-color: var(--mst-crimson);
+  box-shadow: inset 0 0 0 1px var(--mst-crimson-border);
+}
+
+.mst-opt-tile.is-wrong .mst-opt-key {
+  color: var(--mst-crimson-text);
+}
+
+/* Part II: True/False Stacked Rows */
+.mst-tf-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.mst-tf-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--mst-radius-tile);
+  background: var(--mst-raised);
+  border: 1px solid var(--mst-border-soft);
+  color: var(--mst-text);
+  font-size: 13.5px;
+  line-height: 1.52;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.mst-tf-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.mst-tf-key {
+  font-weight: 800;
+  color: var(--mst-teal-deep);
+  margin-right: 4px;
+}
+
+.mst-tf-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.mst-tf-toggle {
+  min-width: 30px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: var(--mst-radius-control);
+  border: 1px solid var(--mst-border);
+  background: var(--mst-surface);
+  color: var(--mst-text-2);
+  font-size: 12px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.13s ease;
+}
+
+.mst-tf-toggle:hover {
+  border-color: var(--mst-teal);
+  color: var(--mst-text);
+}
+
+.mst-tf-toggle.is-selected-true,
+.mst-tf-toggle.selected-true {
+  background: var(--mst-emerald);
+  border-color: var(--mst-emerald);
+  color: #ffffff;
+}
+
+.mst-tf-toggle.is-selected-false,
+.mst-tf-toggle.selected-false {
+  background: var(--mst-crimson);
+  border-color: var(--mst-crimson);
+  color: #ffffff;
+}
+
+.mst-tf-badge-true,
+.mst-tf-badge-false {
+  min-width: 28px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--mst-radius-control);
+  font-size: 11.5px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.mst-tf-badge-true {
+  background: var(--mst-emerald-soft);
+  border: 1px solid var(--mst-emerald-border);
+  color: var(--mst-emerald-text);
+}
+
+.mst-tf-badge-false {
+  background: var(--mst-crimson-soft);
+  border: 1px solid var(--mst-crimson-border);
+  color: var(--mst-crimson-text);
+}
+
+/* Part III: Short Answer Input & Answer Pill */
+.mst-sa-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: var(--mst-radius-tile);
+  background: var(--mst-raised);
+  border: 1px solid var(--mst-border-soft);
+}
+
+.mst-sa-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--mst-muted);
+}
+
+.mst-sa-input {
+  width: 148px;
+  max-width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--mst-radius-control);
+  border: 1px solid var(--mst-border);
+  background: var(--mst-surface);
+  color: var(--mst-text);
+  font-family: var(--font-mono, monospace);
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  outline: none;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.mst-sa-input:focus {
+  border-color: var(--mst-teal);
+  box-shadow: 0 0 0 3px var(--mst-teal-ring);
+}
+
+.mst-sa-answer-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--mst-radius-control);
+  background: var(--mst-emerald-soft);
+  border: 1px solid var(--mst-emerald-border);
+  color: var(--mst-emerald-text);
+  font-size: 12.5px;
+  font-weight: 800;
+  font-family: var(--font-mono, monospace);
+}
+
+/* Part IV: Essay Tag */
+.mst-essay-note {
+  margin-top: 10px;
+  padding: 7px 10px;
+  border-radius: var(--mst-radius-control);
+  background: var(--mst-raised);
+  border: 1px dashed var(--mst-border);
+  color: var(--mst-muted);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ==========================================================================
+   5. SOLUTION DRAWER & CARD FOOTER
+   ========================================================================== */
+.mst-solution-box {
+  margin-top: 12px;
+  padding: 11px 13px;
+  border-radius: var(--mst-radius-tile);
+  background: var(--mst-teal-soft);
+  border: 1px solid var(--mst-teal-border);
+  border-left: 3px solid var(--mst-teal);
+  font-size: 13.5px;
+  line-height: 1.64;
+  color: var(--mst-text);
+}
+
+.mst-solution-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.mst-solution-title {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--mst-teal-deep);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.mst-ans-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--mst-radius-control);
+  background: var(--mst-surface);
+  border: 1px solid var(--mst-border);
+  color: var(--mst-teal-deep);
+  font-family: var(--font-mono, monospace);
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.mst-solution-body {
+  color: var(--mst-text);
+  overflow-wrap: break-word;
+}
+
+.mst-yccd {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--mst-teal-border);
+  font-size: 11.8px;
+  color: var(--mst-muted);
+}
+
+/* Card Footer */
+.mst-qcard-foot {
+  padding: 8px 12px;
+  border-top: 1px solid var(--mst-border-soft);
+  background: var(--mst-raised);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mst-qid {
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--mst-muted);
+  letter-spacing: 0.01em;
+}
+
+.mst-foot-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* Crisp 6px Utility Buttons */
+.mst-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--mst-radius-control);
+  border: 1px solid var(--mst-border);
+  background: var(--mst-surface);
+  color: var(--mst-text);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.12s ease, box-shadow 0.14s ease;
+}
+
+.mst-btn:hover {
+  border-color: var(--mst-teal);
+  color: var(--mst-teal-deep);
+  background: var(--mst-teal-soft);
+}
+
+.mst-btn:active {
+  transform: translateY(1px);
+}
+
+.mst-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--mst-teal-ring);
+}
+
+.mst-btn-primary,
+.mst-btn.is-active {
+  background: var(--mst-teal);
+  border-color: var(--mst-teal);
+  color: #ffffff;
+}
+
+.mst-btn-primary:hover,
+.mst-btn.is-active:hover {
+  background: var(--mst-teal-hover);
+  border-color: var(--mst-teal-hover);
+  color: #ffffff;
+}
+
+.mst-btn-danger {
+  background: var(--mst-crimson-soft);
+  border-color: var(--mst-crimson-border);
+  color: var(--mst-crimson-text);
+}
+
+.mst-btn-danger:hover {
+  background: var(--mst-crimson);
+  border-color: var(--mst-crimson);
+  color: #ffffff;
+}
+
+.mst-btn-sm {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+/* ==========================================================================
+   6. EXAM TABS, PART BANNERS, PAGINATION, LIGHTBOX & BASKET BAR
+   ========================================================================== */
+
+/* Segmented Toggle: Xem PDF gốc | Xem từng câu (MST) */
+.mst-exam-tabs {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  gap: 3px;
+  border-radius: var(--mst-radius-tile);
+  background: var(--mst-raised);
+  border: 1px solid var(--mst-border);
+}
+
+.mst-exam-tab {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--mst-radius-control);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--mst-text-2);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.mst-exam-tab:hover {
+  color: var(--mst-text);
+  background: var(--mst-raised-hover);
+}
+
+.mst-exam-tab.is-active {
+  background: var(--mst-teal);
+  border-color: var(--mst-teal);
+  color: #ffffff;
+  box-shadow: 0 1px 3px rgba(10, 81, 73, 0.2);
+}
+
+/* Part Divider Banner in Exam Question View */
+.mst-part-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  margin: 14px 0 10px 0;
+  border-radius: var(--mst-radius-tile);
+  background: var(--mst-teal-soft);
+  border: 1px solid var(--mst-teal-border);
+  border-left: 4px solid var(--mst-teal);
+  color: var(--mst-teal-deep);
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.mst-part-banner:first-child {
+  margin-top: 0;
+}
+
+.mst-part-count {
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+/* Pagination */
+.mst-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 0 4px 0;
+  flex-wrap: wrap;
+}
+
+.mst-page-info {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mst-muted);
+  font-variant-numeric: tabular-nums;
+  padding: 0 6px;
+}
+
+/* Empty State */
+.mst-empty {
+  padding: 36px 20px;
+  text-align: center;
+  background: var(--mst-surface);
+  border: 1px dashed var(--mst-border);
+  border-radius: var(--mst-radius-card);
+  color: var(--mst-muted);
+  font-size: 13.5px;
+}
+
+/* Fullscreen Figure Zoom Lightbox */
+.mst-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 10050;
+  background: rgba(6, 20, 18, 0.84);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  animation: fadeInBackdrop 0.14s ease-out forwards;
+}
+
+.mst-lightbox-card {
+  position: relative;
+  max-width: min(94vw, 980px);
+  max-height: 90vh;
+  background: #ffffff;
+  border: 1px solid #cbd4d2;
+  border-radius: 12px;
+  padding: 18px;
+  box-shadow: var(--mst-shadow-float);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: auto;
+}
+
+.mst-lightbox-card img,
+.mst-lightbox-card svg {
+  max-width: 100%;
+  max-height: calc(86vh - 48px);
+  width: auto;
+  height: auto;
+  display: block;
+}
+
+.mst-lightbox-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--mst-radius-control);
+  border: 1px solid #cbd4d2;
+  background: #ffffff;
+  color: #132623;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.mst-lightbox-close:hover {
+  background: #b50415;
+  border-color: #b50415;
+  color: #ffffff;
+}
+
+/* Floating Exam Builder Basket Bar */
+.mst-basket-bar {
+  position: fixed;
+  bottom: max(14px, env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 65;
+  width: min(94vw, 760px);
+  background: var(--mst-teal);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 12px;
+  padding: 10px 14px;
+  box-shadow: var(--mst-shadow-float);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.mst-basket-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.mst-basket-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 9999px;
+  background: #ffffff;
+  color: #0a5149;
+  font-size: 12.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.mst-basket-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mst-basket-bar .mst-btn {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+
+.mst-basket-bar .mst-btn:hover {
+  background: rgba(255, 255, 255, 0.25);
+  border-color: rgba(255, 255, 255, 0.45);
+  color: #ffffff;
+}
+
+.mst-basket-bar .mst-btn-primary {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #0a5149;
+}
+
+.mst-basket-bar .mst-btn-primary:hover {
+  background: #eaf3f1;
+  color: #063630;
+}
+
+/* ==========================================================================
+   7. RESPONSIVE BREAKPOINTS
+   ========================================================================== */
+@media (max-width: 1279px) {
+  .mst-grid.cols-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1023px) {
+  .mst-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mst-sidebar-toggle {
+    display: inline-flex;
+  }
+
+  .mst-sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    z-index: 80;
+    width: min(86vw, 300px);
+    max-height: 100dvh;
+    border-radius: 0 12px 12px 0;
+    transform: translateX(-105%);
+    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .mst-sidebar.is-open {
+    transform: translateX(0);
+  }
+
+  .mst-sidebar-close {
+    display: inline-flex;
+  }
+}
+
+@media (max-width: 767px) {
+  .mst-grid.cols-2,
+  .mst-grid.cols-3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mst-opts-grid,
+  .mst-grid.cols-3 .mst-opts-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mst-immini {
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .mst-immini-right {
+    width: 100%;
+  }
+
+  .mst-qcard-head {
+    padding: 7px 10px;
+  }
+
+  .mst-qcard-body {
+    padding: 11px 12px;
+    font-size: 13.5px;
+  }
+
+  .mst-density-group {
+    display: none;
+  }
+
+  .mst-basket-bar {
+    padding: 9px 11px;
+    gap: 8px;
+  }
+}
+
+/* ==========================================================================
+   8. ENGINE ALIGNMENT & EXTENDED PRIMITIVES (math_renderer.js & chibank_view.js)
+   ========================================================================== */
+.mst-hidden {
+  display: none !important;
+}
+
+.mst-muted {
+  color: var(--mst-muted);
+  font-size: 12.5px;
+}
+
+.mst-center {
+  text-align: center;
+}
+
+.mst-smallcaps {
+  font-variant: small-caps;
+  letter-spacing: 0.03em;
+}
+
+.mst-mobile-only {
+  display: none;
+}
+
+@media (max-width: 1023px) {
+  .mst-mobile-only {
+    display: inline-flex;
+  }
+}
+
+/* Sidebar Brand, Band Buttons & Tree List */
+.mst-sidebar-brand {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mst-sidebar-sub {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--mst-muted);
+}
+
+.mst-band-btn {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--mst-radius-control);
+  background: transparent;
+  color: var(--mst-text-2);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.mst-band-btn:hover {
+  color: var(--mst-text);
+  background: var(--mst-raised-hover);
+}
+
+.mst-band-btn.is-active {
+  background: var(--mst-surface);
+  color: var(--mst-teal-deep);
+  border-color: var(--mst-border);
+  box-shadow: 0 1px 2px rgba(10, 81, 73, 0.08);
+}
+
+.mst-tree-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mst-tree-leaf {
+  font-size: 12px;
+  padding: 5px 8px;
+}
+
+/* Ribbon Sub-Containers, Tabs, Chips, Col Switcher & Utility Buttons */
+.mst-ribbon-top,
+.mst-ribbon-filters {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mst-ribbon-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.mst-ribbon-actions,
+.mst-ribbon-controls,
+.mst-tikz-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mst-tab-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--mst-radius-control);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--mst-text-2);
+  font-size: 12.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.mst-tab-btn:hover {
+  background: var(--mst-raised);
+  color: var(--mst-text);
+}
+
+.mst-tab-btn.is-active {
+  background: var(--mst-teal-soft);
+  border-color: var(--mst-teal-border);
+  color: var(--mst-teal-deep);
+}
+
+.mst-tab-count {
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--mst-muted);
+}
+
+.mst-tab-btn.is-active .mst-tab-count {
+  color: var(--mst-teal-deep);
+}
+
+.mst-chip-btn {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: var(--mst-radius-control);
+  border: 1px solid var(--mst-border);
+  background: var(--mst-surface);
+  color: var(--mst-text-2);
+  font-size: 11.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.mst-chip-btn:hover {
+  border-color: var(--mst-teal);
+  color: var(--mst-teal-deep);
+}
+
+.mst-chip-btn.is-active {
+  background: var(--mst-teal);
+  border-color: var(--mst-teal);
+  color: #ffffff;
+}
+
+.mst-col-switcher {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--mst-radius-tile);
+  background: var(--mst-raised);
+  border: 1px solid var(--mst-border);
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.mst-col-btn {
+  height: 26px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--mst-text-2);
+  font-size: 11.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.mst-col-btn:hover {
+  color: var(--mst-text);
+  background: var(--mst-raised-hover);
+}
+
+.mst-col-btn.is-active {
+  background: var(--mst-teal);
+  color: #ffffff;
+}
+
+.mst-util-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--mst-radius-control);
+  border: 1px solid var(--mst-border);
+  background: var(--mst-surface);
+  color: var(--mst-text);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition: all 0.14s ease;
+}
+
+.mst-util-btn:hover:not(:disabled) {
+  border-color: var(--mst-teal);
+  color: var(--mst-teal-deep);
+  background: var(--mst-teal-soft);
+}
+
+.mst-util-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.mst-util-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.mst-util-btn.is-active,
+.mst-util-btn.is-primary {
+  background: var(--mst-teal);
+  border-color: var(--mst-teal);
+  color: #ffffff;
+}
+
+.mst-util-btn.is-active:hover:not(:disabled),
+.mst-util-btn.is-primary:hover:not(:disabled) {
+  background: var(--mst-teal-hover);
+  border-color: var(--mst-teal-hover);
+  color: #ffffff;
+}
+
+.mst-tex-upload-btn {
+  cursor: pointer;
+}
+
+/* TeX Preview Banner */
+.mst-tex-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: var(--mst-radius-tile);
+  background: var(--mst-teal-soft);
+  border: 1px solid var(--mst-teal-border);
+  color: var(--mst-teal-deep);
+  font-size: 13px;
+}
+
+.mst-tex-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* Question Card Sub-Elements */
+.mst-qcard.is-basket-selected {
+  border-color: var(--mst-teal);
+  box-shadow: 0 0 0 2px var(--mst-teal-ring), var(--mst-shadow-card);
+}
+
+.mst-qcard-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.mst-qcard-num {
+  font-size: 13px;
+  font-weight: 800;
+  color: #ffffff;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mst-qcard-trail {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.86);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-left: 1px solid rgba(255, 255, 255, 0.25);
+  padding-left: 8px;
+}
+
+.mst-qcard-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.mst-icon-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.mst-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+.mst-icon-btn.is-active {
+  background: #ffffff;
+  color: var(--mst-teal);
+  border-color: #ffffff;
+}
+
+.mst-qcard-stem {
+  margin-bottom: 4px;
+}
+
+.mst-opt-prefix,
+.mst-tf-prefix {
+  font-weight: 800;
+  color: var(--mst-teal-deep);
+  flex-shrink: 0;
+}
+
+.mst-tf-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.mst-tf-btn {
+  min-width: 28px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: var(--mst-radius-control);
+  border: 1px solid var(--mst-border);
+  background: var(--mst-surface);
+  color: var(--mst-text-2);
+  font-size: 12px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.13s ease;
+}
+
+.mst-tf-btn:hover {
+  border-color: var(--mst-teal);
+  color: var(--mst-text);
+}
+
+.mst-tf-btn.is-selected[data-mst-tf-val="true"] {
+  background: var(--mst-emerald);
+  border-color: var(--mst-emerald);
+  color: #ffffff;
+}
+
+.mst-tf-btn.is-selected[data-mst-tf-val="false"] {
+  background: var(--mst-crimson);
+  border-color: var(--mst-crimson);
+  color: #ffffff;
+}
+
+.mst-tf-reveal {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mst-sa-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--mst-text-2);
+}
+
+.mst-type-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--mst-radius-control);
+  background: var(--mst-surface);
+  border: 1px solid var(--mst-border);
+  color: var(--mst-muted);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.mst-sa-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--mst-radius-control);
+  background: var(--mst-emerald-soft);
+  border: 1px solid var(--mst-emerald-border);
+  color: var(--mst-emerald-text);
+  font-size: 12.5px;
+  font-weight: 700;
+  font-family: var(--font-mono, monospace);
+}
+
+.mst-qcard-code {
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--mst-muted);
+}
+
+.mst-qcard-foot-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* LaTeX Layout Helpers (\immini, \itemchoice, \enumEX, tables, TikZ PDF btn) */
+.mst-immini-text {
+  flex: 1 1 56%;
+  min-width: 0;
+}
+
+.mst-immini-fig {
+  flex: 0 1 42%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.mst-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin: 8px 0;
+}
+
+.mst-tikz-pdf-btn {
+  padding: 3px 9px;
+  border-radius: 5px;
+  border: 1px solid var(--mst-border);
+  background: var(--mst-surface);
+  color: var(--mst-teal-deep);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mst-tikz-pdf-btn:hover {
+  background: var(--mst-teal);
+  border-color: var(--mst-teal);
+  color: #ffffff;
+}
+
+.mst-itemchoice {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 6px 0;
+}
+
+.mst-itemch-label {
+  font-weight: 800;
+  color: var(--mst-teal-deep);
+  margin-right: 4px;
+}
+
+.mst-itemch-body {
+  display: inline;
+}
+
+.mst-list {
+  margin: 6px 0 6px 1.25em;
+  padding: 0;
+}
+
+.mst-enumex {
+  display: grid;
+  gap: 6px 12px;
+  margin: 6px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mst-enumex-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.mst-enumex-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.mst-enumex-cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+@media (max-width: 639px) {
+  .mst-enumex-cols-2,
+  .mst-enumex-cols-3,
+  .mst-enumex-cols-4 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Exam View Sections & Banners */
+.mst-exam-view {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mst-exam-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+.mst-exam-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mst-section-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  border-radius: var(--mst-radius-tile);
+  background: var(--mst-teal-soft);
+  border: 1px solid var(--mst-teal-border);
+  border-left: 4px solid var(--mst-teal);
+  color: var(--mst-teal-deep);
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.mst-section-count {
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+/* Empty & Loading States */
+.mst-empty-state,
+.mst-loading-state {
+  padding: 36px 20px;
+  text-align: center;
+  background: var(--mst-surface);
+  border: 1px dashed var(--mst-border);
+  border-radius: var(--mst-radius-card);
+  color: var(--mst-muted);
+  font-size: 13.5px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.mst-empty-state > i,
+.mst-loading-state > i {
+  font-size: 22px;
+  color: var(--mst-teal);
+}
+
+/* Lightbox Dialog Structure */
+.mst-lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(6, 20, 18, 0.82);
+  backdrop-filter: blur(4px);
+}
+
+.mst-lightbox-dialog {
+  position: relative;
+  z-index: 1;
+  max-width: min(94vw, 980px);
+  max-height: 90vh;
+  background: #ffffff;
+  border: 1px solid #cbd4d2;
+  border-radius: 12px;
+  padding: 16px;
+  box-shadow: var(--mst-shadow-float);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: auto;
+}
+
+.mst-lightbox-body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mst-lightbox-img {
+  max-width: 100%;
+  max-height: calc(82vh - 40px);
+  width: auto;
+  height: auto;
+  display: block;
+}
+
+.mst-lightbox-caption {
+  font-size: 12px;
+  color: #4b635f;
+  text-align: center;
+  font-weight: 600;
+}
+
+/* Basket Breakdown & Preview Modal */
+.mst-basket-breakdown {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.88);
+  font-variant-numeric: tabular-nums;
+}
+
+.mst-basket-bar .mst-util-btn {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+
+.mst-basket-bar .mst-util-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.26);
+  border-color: rgba(255, 255, 255, 0.45);
+  color: #ffffff;
+}
+
+.mst-basket-bar .mst-util-btn.is-primary {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #0a5149;
+}
+
+.mst-basket-bar .mst-util-btn.is-primary:hover:not(:disabled) {
+  background: #eaf3f1;
+  color: #063630;
+}
+
+.mst-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10040;
+  background: rgba(6, 20, 18, 0.72);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.mst-modal-dialog {
+  width: min(96vw, 1020px);
+  max-height: 90vh;
+  background: var(--mst-surface);
+  border: 1px solid var(--mst-border);
+  border-radius: 12px;
+  box-shadow: var(--mst-shadow-float);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.mst-modal-head {
+  padding: 12px 16px;
+  background: var(--mst-teal);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mst-modal-head h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.mst-modal-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mst-modal-head .mst-util-btn {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+
+.mst-modal-head .mst-util-btn.is-primary {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #0a5149;
+}
+
+.mst-modal-body {
+  padding: 16px;
+  overflow-y: auto;
+  background: var(--mst-ground);
+  flex: 1;
+}

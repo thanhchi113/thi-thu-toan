@@ -138,39 +138,64 @@ body.in-exam {
   display: none;
 }
 
-/* Hệ thống Nút bấm Đồng bộ Dạng Viên Thuốc (Pill Buttons chuẩn Web Thầy Chí, Touch Targets >= 38px) */
+/* Hệ thống Nút bấm Chuẩn Học Thuật (Crisp 8px Utility Buttons + Pill Primary CTAs) */
 .ui-btn {
-  min-height: 38px;
+  min-height: 36px;
   max-width: 100%;
   min-width: 0;
-  padding: 0.45rem 0.95rem;
-  border-radius: 9999px;
-  font-size: 0.75rem;
-  line-height: 1.15;
+  padding: 0.44rem 0.9rem;
+  border-radius: 8px;
+  font-size: 0.78rem;
+  line-height: 1.2;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.375rem;
+  gap: 0.4rem;
   white-space: nowrap;
   cursor: pointer;
   user-select: none;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
-  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.16s cubic-bezier(0.3, 0.7, 0.3, 1.4), box-shadow 0.16s ease;
+  box-shadow: 0 1px 2px rgba(10, 81, 73, 0.04);
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.14s ease, box-shadow 0.15s ease;
 }
 .ui-btn > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+@media (hover: hover) {
+  .ui-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 3px 10px -2px rgba(10, 81, 73, 0.14), 0 1px 2px rgba(10, 81, 73, 0.06);
+  }
+  .ui-btn-icon:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 3px 8px -2px rgba(10, 81, 73, 0.14);
+  }
+}
+.ui-btn:focus-visible,
+.ui-btn-icon:focus-visible,
+.ui-btn-lg:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgb(var(--accent-500) / 0.28);
+}
+.ui-btn:disabled,
+.ui-btn-icon:disabled,
+.ui-btn-lg:disabled {
+  opacity: 0.52;
+  cursor: not-allowed !important;
+  transform: none !important;
+  box-shadow: none !important;
+}
 @media (max-width: 639px) {
   .ui-btn {
     height: auto;
     padding: 0.42rem 0.65rem;
-    font-size: 0.72rem;
+    font-size: 0.74rem;
     line-height: 1.22;
-    gap: 0.25rem;
+    gap: 0.28rem;
     white-space: normal;
     text-align: center;
   }
@@ -189,19 +214,19 @@ body.in-exam {
     text-overflow: ellipsis;
   }
 }
-.ui-btn:active,
-.ui-btn-icon:active,
-.ui-btn-lg:active {
-  transform: scale(0.97);
+.ui-btn:active:not(:disabled),
+.ui-btn-icon:active:not(:disabled),
+.ui-btn-lg:active:not(:disabled) {
+  transform: translateY(1px);
 }
 .ui-btn-icon {
-  width: 38px;
-  height: 38px;
-  min-width: 38px;
-  min-height: 38px;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
   padding: 0;
-  border-radius: 9999px;
-  font-size: 0.82rem;
+  border-radius: 8px;
+  font-size: 0.84rem;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -210,13 +235,13 @@ body.in-exam {
   user-select: none;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
-  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.16s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.14s ease, box-shadow 0.15s ease;
 }
 .ui-btn-lg {
   min-height: 46px;
   max-width: 100%;
   min-width: 0;
-  padding: 0.65rem 1.25rem;
+  padding: 0.65rem 1.3rem;
   border-radius: 9999px;
   font-size: 0.875rem;
   line-height: 1.25;
@@ -230,14 +255,79 @@ body.in-exam {
   user-select: none;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
-  box-shadow: 0 10px 22px -14px rgb(var(--accent-600) / 0.88);
-  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.18s cubic-bezier(0.3, 0.7, 0.3, 1.4), box-shadow 0.16s ease;
+  box-shadow: 0 2px 6px rgb(var(--accent-700) / 0.18), 0 10px 22px -12px rgb(var(--accent-700) / 0.72);
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.15s ease, box-shadow 0.16s ease;
 }
 @media (hover: hover) {
-  .ui-btn-lg:hover {
-    transform: translateY(-1.5px);
-    box-shadow: 0 16px 28px -15px rgb(var(--accent-600) / 0.9);
+  .ui-btn-lg:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 10px rgb(var(--accent-700) / 0.22), 0 14px 26px -12px rgb(var(--accent-700) / 0.8);
   }
+}
+/* Biến thể nút chuẩn (Primary / Secondary / Ghost / Danger) */
+.ui-btn-primary {
+  background-color: rgb(var(--accent-600));
+  border: 1px solid rgb(var(--accent-700));
+  color: #ffffff;
+}
+.ui-btn-primary:hover:not(:disabled) {
+  background-color: rgb(var(--accent-700));
+  border-color: rgb(var(--accent-800));
+}
+.ui-btn-secondary {
+  background-color: #ffffff;
+  border: 1px solid #cbd4d2;
+  color: var(--text);
+}
+.ui-btn-secondary:hover:not(:disabled) {
+  background-color: #f2f8f6;
+  border-color: rgb(var(--accent-500));
+  color: rgb(var(--accent-700));
+}
+.ui-btn-ghost {
+  background-color: transparent;
+  border: 1px solid transparent;
+  color: var(--muted);
+  box-shadow: none;
+}
+.ui-btn-ghost:hover:not(:disabled) {
+  background-color: rgb(var(--accent-50));
+  color: rgb(var(--accent-700));
+  box-shadow: none;
+}
+.ui-btn-danger {
+  background-color: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b50415;
+}
+.ui-btn-danger:hover:not(:disabled) {
+  background-color: #b50415;
+  border-color: #991b1b;
+  color: #ffffff;
+}
+body[data-theme="dark"] .ui-btn-secondary {
+  background-color: #18233c;
+  border-color: #334466;
+  color: #f1f5f9;
+}
+body[data-theme="dark"] .ui-btn-secondary:hover:not(:disabled) {
+  background-color: #213050;
+  border-color: rgb(var(--accent-400));
+  color: #ffffff;
+}
+body[data-theme="dark"] .ui-btn-ghost:hover:not(:disabled) {
+  background-color: rgb(var(--accent-500) / 0.18);
+  color: rgb(var(--accent-300));
+}
+body[data-theme="dark"] .ui-btn-danger {
+  background-color: rgba(244, 63, 94, 0.16);
+  border-color: rgba(251, 113, 133, 0.42);
+  color: #fda4af;
+}
+body[data-theme="sepia"] .ui-btn-secondary {
+  background-color: #fdf9f0;
+  border-color: #d4c3a4;
+  color: #241b10;
 }
 @media (max-width: 639px) {
   .ui-btn-lg {
@@ -914,12 +1004,12 @@ body.is-admin-dashboard > #app .ltac-admin-header {
 
 @media (hover: hover) {
   .ltac-card-hover {
-    transition: transform 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease;
+    transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
   }
   .ltac-card-hover:hover {
-    transform: translateY(-3px);
-    box-shadow: 0 1px 0 rgb(var(--accent-900) / 0.05), 0 20px 44px -26px rgb(var(--accent-900) / 0.34);
-    border-color: rgb(var(--accent-300)) !important;
+    transform: translateY(-2px);
+    box-shadow: 0 2px 6px rgba(10, 81, 73, 0.08), 0 14px 28px -10px rgba(10, 81, 73, 0.18);
+    border-color: rgb(var(--accent-500)) !important;
   }
 }
 
@@ -971,8 +1061,8 @@ body:not([data-theme="dark"]) [id$="_toolbar"] {
 body:not([data-theme="dark"]) [id$="_toolbar"] button {
   background-color: #fffdf8 !important;
   color: var(--ink) !important;
-  border: 1px solid #dccbb6 !important;
-  border-radius: 9999px !important;
+  border: 1px solid #cbd4d2 !important;
+  border-radius: 8px !important;
 }
 body:not([data-theme="dark"]) [id$="_toolbar"] button:hover {
   background-color: var(--ink) !important;
@@ -1922,6 +2012,56 @@ body[data-theme="dark"] .ltac-tree-leaf {
 body[data-theme="dark"] .ltac-tree-leaf.ltac-tree-leaf-ready {
   background: rgba(16, 185, 129, 0.12) !important;
   border-color: rgba(52, 211, 153, 0.35) !important;
+}
+
+/* ==========================================================================
+   NÂNG CẤP HỆ THỐNG HỘP (CARDS / PANELS / MODALS) & HIỆU ỨNG TƯƠNG TÁC SẮC NÉT
+   ========================================================================== */
+body:not([data-theme="dark"]):not([data-theme="sepia"]) main .bg-white.rounded-2xl,
+body:not([data-theme="dark"]):not([data-theme="sepia"]) main .bg-white.rounded-xl,
+body:not([data-theme="dark"]):not([data-theme="sepia"]) .dialog-card {
+  border-color: #cbd4d2 !important;
+  box-shadow: 0 1px 2px rgba(10, 81, 73, 0.05), 0 6px 18px rgba(10, 81, 73, 0.04);
+}
+
+body[data-theme="sepia"] main .bg-white.rounded-2xl,
+body[data-theme="sepia"] main .bg-white.rounded-xl,
+body[data-theme="sepia"] .dialog-card {
+  border-color: #d4c3a4 !important;
+  box-shadow: 0 1px 2px rgba(68, 48, 22, 0.06), 0 6px 16px rgba(68, 48, 22, 0.04);
+}
+
+body[data-theme="dark"] main .bg-white.rounded-2xl,
+body[data-theme="dark"] main .bg-white.rounded-xl,
+body[data-theme="dark"] .dialog-card {
+  border-color: #283652 !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.32), 0 8px 22px rgba(0, 0, 0, 0.24);
+}
+
+/* Modal & Dialog elevation */
+[id$="Modal"].fixed.inset-0 > div,
+#appSystemDialog.fixed.inset-0 > div {
+  box-shadow: 0 20px 50px -12px rgba(6, 54, 48, 0.28), 0 4px 14px rgba(6, 54, 48, 0.08);
+}
+
+body[data-theme="dark"] [id$="Modal"].fixed.inset-0 > div,
+body[data-theme="dark"] #appSystemDialog.fixed.inset-0 > div {
+  box-shadow: 0 24px 56px -12px rgba(0, 0, 0, 0.72), 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+/* Form controls crisp focus ring */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):focus,
+textarea:focus {
+  outline: none;
+  border-color: rgb(var(--accent-600)) !important;
+  box-shadow: 0 0 0 3px rgb(var(--accent-500) / 0.18);
+}
+
+/* Tabular numbers on counters, scores & badges */
+.ltac-cd-tile,
+.q-matrix-btn,
+.box-digit {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Print Stylesheet */

@@ -10,6 +10,15 @@ if (typeof PDFStorage === 'undefined' && typeof require === 'function') {
 if (typeof CURRICULUM_DATA === 'undefined' && typeof require === 'function') {
   globalThis.CURRICULUM_DATA = require('./curriculum_data.js');
 }
+if (typeof TexQuestionParser === 'undefined' && typeof require === 'function') {
+  try { globalThis.TexQuestionParser = require('./tex_question_parser.js'); } catch (_) {}
+}
+if (typeof MathRenderer === 'undefined' && typeof require === 'function') {
+  try { globalThis.MathRenderer = require('./math_renderer.js'); } catch (_) {}
+}
+if (typeof ChiBankView === 'undefined' && typeof require === 'function') {
+  try { globalThis.ChiBankView = require('./chibank_view.js'); } catch (_) {}
+}
 
 const App = {
   ADMIN_RECOVERY_EMAIL: 'chithanhhuynh11@gmail.com',
@@ -41,6 +50,8 @@ const App = {
   _deferredInstallPrompt: null,
   _enableNodeCloudTest: false,
   _memPdfCacheVer: {},
+  _examQuestionsCache: {},
+  _activeChiBankInstance: null,
 
   ACCENT_PRESETS: [
     { id: 'ch1_logo',   name: 'Logo Ch1 Math',    hex: '#0a5149', site1Id: 'ch1_logo' },
@@ -126,6 +137,8 @@ const App = {
     activeSectionTab: 'p1',   // 'all' | 'p1' | 'p2' | 'p3' | 'p4'
     mobileExamPane: 'both',   // 'pdf' | 'both' | 'sheet'
     examLayoutMode: 'split',  // 'split' | 'top-sheet' | 'fast-entry' | 'bottom-sheet'
+    examViewMode: 'pdf',      // 'pdf' | 'mst'
+    detailViewMode: 'pdf',    // 'pdf' | 'mst'
     examPdfCollapsed: false,  // Thu gọn đề PDF để điền đáp án nhanh
     examSheetCollapsed: false,// Thu gọn ô đáp án để xem đề PDF rộng tối đa
     layoutPreviewMode: 'top-sheet',
@@ -4127,6 +4140,7 @@ const App = {
 
   // 4. Render Router chính
   render() {
+    this.unmountChiBankIfNeeded();
     this.closeCustomSelectPopover();
     this.applyAppearance();
     const appContainer = document.getElementById('app');
@@ -4154,6 +4168,9 @@ const App = {
 
     if (this.state.currentUser.role === 'admin') {
       this.renderAdminDashboard(appContainer);
+      if (this.state.adminMainTab === 'chibank') {
+        this.mountChiBankTab(true);
+      }
       this.syncScrollTopButtons();
       this.scheduleIdlePdfPrefetch();
       return;
@@ -4161,6 +4178,9 @@ const App = {
 
     if (this.state.currentUser.role === 'student') {
       this.renderStudentPortal(appContainer);
+      if (this.state.studentMainTab === 'chibank') {
+        this.mountChiBankTab(false);
+      }
       this.syncScrollTopButtons();
       this.scheduleIdlePdfPrefetch();
       return;
@@ -8568,6 +8588,18 @@ const App = {
 
                 <button
                   type="button"
+                  id="studentTabChibankBtn"
+                  onclick="App.setStudentMainTab('chibank')"
+                  class="ui-btn min-h-[40px] px-1.5 xs:px-2 sm:px-3.5 min-w-0 ${this.state.studentMainTab === 'chibank' ? 'bg-[#0a5149] text-white shadow-md shadow-teal-200 ring-2 ring-teal-600/30' : 'bg-emerald-50 hover:bg-emerald-100 text-[#0a5149] border border-emerald-200'}"
+                  title="Ngân hàng câu hỏi Toán 6–12 Chi-Bank chuẩn MST (lọc theo chương, mức độ, xem lời giải KaTeX & hình TikZ)"
+                >
+                  <i class="fa-solid fa-database shrink-0"></i>
+                  <span class="sm:hidden">Chi-Bank</span>
+                  <span class="hidden sm:inline">Ngân hàng Chi-Bank</span>
+                </button>
+
+                <button
+                  type="button"
                   id="studentTabGradesBtn"
                   onclick="App.setStudentMainTab('grades')"
                   class="ui-btn min-h-[40px] px-1.5 xs:px-2 sm:px-3.5 min-w-0 ${this.state.studentMainTab === 'grades' ? 'bg-indigo-600 text-white shadow-md shadow-indigo-200 ring-2 ring-indigo-500/25' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'}"
@@ -8616,6 +8648,7 @@ const App = {
                   ${this.state.studentMainTab === 'exams' ? 'Chọn đề thi theo Khối 6 – 12 và phân loại (GK1, CK1, GK2, CK2, Đề thi vào 10, Thi thử THPT QG) để vào làm bài trực tuyến.' : ''}
                   ${this.state.studentMainTab === 'homeworks' ? 'Nhận Bài Tập Về Nhà theo nhóm lớp và làm các Phiếu Bài Tập Chuyên Đề theo lộ trình Chương / Bài học (Bảng Sheet & Cây Thư Mục).' : ''}
                   ${this.state.studentMainTab === 'readings' ? 'Thư viện Tài Liệu Tự Đọc tách riêng: đọc online & tải về sổ tay công thức, tài liệu tham khảo và bài giảng đọc thêm Thầy Chí gửi.' : ''}
+                  ${this.state.studentMainTab === 'chibank' ? 'Ngân hàng câu hỏi Toán 6 – 12 Chi-Bank: lọc theo Khối, Chương, Mức độ (NB/TH/VD/VDC), hình TikZ, xem lời giải chi tiết KaTeX và mở thử file .tex.' : ''}
                   ${this.state.studentMainTab === 'grades' ? 'Tra cứu kết quả các lượt nộp bài, đối chiếu đáp án chi tiết và xem vị trí trên bảng xếp hạng lớp.' : ''}
                   ${this.state.studentMainTab === 'rewards' ? 'Tích lũy điểm sao qua từng đề thi đạt kết quả tốt và đổi các phần thưởng khuyến khích từ Giáo viên.' : ''}
                 </span>
@@ -9149,6 +9182,11 @@ const App = {
             ` : ''}
 
             ${this.state.studentMainTab === 'rewards' ? this.renderStudentRewardsSectionHtml(u, rewardStats) : ''}
+            ${this.state.studentMainTab === 'chibank' ? `
+              <section id="studentChiBankSection" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <div id="chiBankMountHost" class="min-h-[540px]"></div>
+              </section>
+            ` : ''}
           </div>
         </main>
 
@@ -9397,11 +9435,18 @@ const App = {
                       <i class="fa-solid fa-play text-[10px] shrink-0"></i>
                       <span>Vào Làm Bài</span>
                     </button>
-                    <button type="button" onclick="App.showExamLayoutModal('${ex.id}')" class="min-w-0 ui-btn bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-3" title="Xem trước & chọn bố cục Đề PDF và Ô đáp án trước khi thi">
-                      <i class="fa-solid fa-table-columns shrink-0"></i>
-                      <span class="sm:hidden">Bố cục thi</span>
-                      <span class="hidden sm:inline">Xem trước bố cục</span>
-                    </button>
+                    ${this.hasStructuredQuestions(ex) ? `
+                      <button type="button" onclick="App.previewExamQuestionsMst('${ex.id}')" class="min-w-0 ui-btn bg-emerald-50 hover:bg-emerald-100 text-[#0a5149] border border-emerald-200 px-3" title="Xem từng câu hỏi chuẩn MST">
+                        <i class="fa-solid fa-layer-group shrink-0"></i>
+                        <span>Xem câu hỏi (MST)</span>
+                      </button>
+                    ` : `
+                      <button type="button" onclick="App.showExamLayoutModal('${ex.id}')" class="min-w-0 ui-btn bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-3" title="Xem trước & chọn bố cục Đề PDF và Ô đáp án trước khi thi">
+                        <i class="fa-solid fa-table-columns shrink-0"></i>
+                        <span class="sm:hidden">Bố cục thi</span>
+                        <span class="hidden sm:inline">Xem trước bố cục</span>
+                      </button>
+                    `}
                   </div>
                   <span class="text-[11px] text-slate-400 text-center sm:text-right">Chưa làm bài</span>
                 `}
@@ -10984,6 +11029,7 @@ const App = {
     this.resetExamMonitorState();
     this.state.activeSectionTab = examObj.part1.length ? 'p1' : (examObj.part2.length ? 'p2' : (examObj.part3.length ? 'p3' : 'p4'));
     this.state.mobileExamPane = 'both';
+    this.state.examViewMode = (this.hasStructuredQuestions(examObj) && !examObj.pdf_url) ? 'mst' : 'pdf';
     this.state.examPdfCollapsed = (this.getNormalizedExamLayoutMode() === 'fast-entry');
     this.state.examSheetCollapsed = false;
     this.state.paletteFilter = 'all';
@@ -11053,6 +11099,7 @@ const App = {
     this.resetExamMonitorState();
     this.state.activeSectionTab = exam.part1.length ? 'p1' : (exam.part2.length ? 'p2' : (exam.part3.length ? 'p3' : 'p4'));
     this.state.mobileExamPane = 'both';
+    this.state.examViewMode = (this.hasStructuredQuestions(exam) && !exam.pdf_url) ? 'mst' : 'pdf';
     this.state.examPdfCollapsed = (this.getNormalizedExamLayoutMode() === 'fast-entry');
     this.state.examSheetCollapsed = false;
     this.state.paletteFilter = 'all';
@@ -11495,7 +11542,11 @@ const App = {
     `;
 
     this.updateTimerDisplay();
-    this.mountPdfViewer('examRoomPdfViewer', pdfSrc, { flowWithPage: this.isExamStackedFlowMode() });
+    if (this.hasStructuredQuestions(ex) && this.state.examViewMode === 'mst') {
+      this.mountExamRoomMstQuestions(ex);
+    } else if (pdfSrc) {
+      this.mountPdfViewer('examRoomPdfViewer', pdfSrc, { flowWithPage: this.isExamStackedFlowMode() });
+    }
   },
 
   toggleMobileDrawer() {
@@ -11729,42 +11780,60 @@ const App = {
     const isTopSheet = normLayout === 'top-sheet' || normLayout === 'fast-entry';
 
     const hasP4 = Array.isArray(ex.part4) && ex.part4.length > 0;
+    const hasMstQuestions = this.hasStructuredQuestions(ex);
+    const hasPdf = Boolean(pdfSrc || ex.pdf_url);
+    const activeViewMode = hasMstQuestions ? (hasPdf ? (this.state.examViewMode || 'pdf') : 'mst') : 'pdf';
 
     return `
-      <!-- Khung Xem Đề PDF Gốc -->
+      <!-- Khung Xem Đề PDF Gốc / Xem từng câu (MST) -->
       <div id="examLeftPdfPane" class="${paneCls.left}">
         <div id="examLeftPdfHeader" class="${paneCls.pdfHeader}">
-          <span class="flex items-center font-bold text-white min-w-0 truncate"><i class="fa-solid fa-file-pdf text-red-400 mr-1.5 shrink-0"></i><span class="truncate">Đề thi PDF gốc</span></span>
+          <span class="flex items-center font-bold text-white min-w-0 truncate"><i class="fa-solid ${activeViewMode === 'mst' ? 'fa-layer-group text-emerald-400' : 'fa-file-pdf text-red-400'} mr-1.5 shrink-0"></i><span class="truncate">${activeViewMode === 'mst' ? 'Đề thi tương tác (MST)' : 'Đề thi PDF gốc'}</span></span>
           <div class="flex flex-wrap items-center gap-1.5 sm:gap-2.5">
             <button type="button" id="pdfJumpToSheetBtn" onclick="App.scrollExamWorkspaceTo('sheet')" class="${isStacked ? 'inline-flex' : 'hidden'} px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-[11px] items-center cursor-pointer transition whitespace-nowrap">
               <i class="fa-solid ${isTopSheet ? 'fa-angles-up' : 'fa-angles-down'} mr-1"></i><span>${isTopSheet ? 'Lên Ô đáp án' : 'Xuống Ô đáp án'}</span>
             </button>
-            <button type="button" onclick="App.toggleExamPdfCollapse()" class="toggle-exam-pdf-btn px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap" title="Thu gọn hoặc mở lại khung đề PDF">
+            <button type="button" onclick="App.toggleExamPdfCollapse()" class="toggle-exam-pdf-btn px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap" title="Thu gọn hoặc mở lại khung đề">
               <i class="fa-solid ${pdfCollapsed ? 'fa-expand' : 'fa-compress'}"></i><span>${pdfCollapsed ? 'Mở lại đề' : 'Thu gọn đề'}</span>
             </button>
-            <a href="${pdfSrc}" download="De_Thi_${ex.id}.pdf" onclick="App.suppressAntiCheatTemporarily(2000)" class="px-1.5 py-0.5 rounded bg-slate-800/80 sm:bg-transparent text-xs text-indigo-300 hover:text-white inline-flex items-center whitespace-nowrap" title="Tải đề PDF">
-              <i class="fa-solid fa-download sm:mr-1"></i><span class="hidden sm:inline">Tải về</span>
-            </a>
-            <button type="button" onclick="App.openPdfModal('${safeTitle}', '${pdfSrc}', '${ex.id}')" class="px-1.5 py-0.5 rounded bg-slate-800/80 sm:bg-transparent text-[11px] sm:text-xs text-emerald-400 hover:text-emerald-300 inline-flex items-center cursor-pointer whitespace-nowrap">
-              <i class="fa-solid fa-expand mr-1"></i><span>Phóng to</span>
-            </button>
-            ${!inStandalone ? `
-              <a href="${pdfSrc}" target="_blank" class="hidden sm:flex text-xs hover:text-white items-center whitespace-nowrap">
-                <i class="fa-solid fa-arrow-up-right-from-square mr-1"></i>Tab mới
+            ${hasPdf ? `
+              <a href="${pdfSrc}" download="De_Thi_${ex.id}.pdf" onclick="App.suppressAntiCheatTemporarily(2000)" class="px-1.5 py-0.5 rounded bg-slate-800/80 sm:bg-transparent text-xs text-indigo-300 hover:text-white inline-flex items-center whitespace-nowrap" title="Tải đề PDF">
+                <i class="fa-solid fa-download sm:mr-1"></i><span class="hidden sm:inline">Tải về</span>
               </a>
+              <button type="button" onclick="App.openPdfModal('${safeTitle}', '${pdfSrc}', '${ex.id}')" class="px-1.5 py-0.5 rounded bg-slate-800/80 sm:bg-transparent text-[11px] sm:text-xs text-emerald-400 hover:text-emerald-300 inline-flex items-center cursor-pointer whitespace-nowrap">
+                <i class="fa-solid fa-expand mr-1"></i><span>Phóng to</span>
+              </button>
+              ${!inStandalone ? `
+                <a href="${pdfSrc}" target="_blank" class="hidden sm:flex text-xs hover:text-white items-center whitespace-nowrap">
+                  <i class="fa-solid fa-arrow-up-right-from-square mr-1"></i>Tab mới
+                </a>
+              ` : ''}
             ` : ''}
           </div>
         </div>
+        ${hasMstQuestions ? `
+          <div class="mst-exam-tabs px-3 py-2 bg-slate-100 border-b border-slate-200 flex items-center gap-2 shrink-0">
+            ${hasPdf ? `
+              <button type="button" id="examViewTab_pdf" onclick="App.setExamViewMode('pdf')" class="mst-tab-btn ${activeViewMode === 'pdf' ? 'is-active' : ''}">
+                <i class="fa-solid fa-file-pdf mr-1"></i>Xem PDF gốc
+              </button>
+            ` : ''}
+            <button type="button" id="examViewTab_mst" onclick="App.setExamViewMode('mst')" class="mst-tab-btn ${activeViewMode === 'mst' ? 'is-active' : ''}">
+              <i class="fa-solid fa-layer-group mr-1"></i>Xem từng câu (MST)
+            </button>
+          </div>
+        ` : ''}
         <div id="examPdfCollapsedBanner" class="${paneCls.pdfBanner}">
           <span class="min-w-0 truncate flex items-center gap-1.5">
             <i class="fa-solid fa-bolt text-amber-400 shrink-0"></i>
-            <span class="truncate">Đề thi PDF đang thu gọn để ưu tiên điền đáp án nhanh</span>
+            <span class="truncate">Đề thi đang thu gọn để ưu tiên điền đáp án nhanh</span>
           </span>
           <button type="button" onclick="App.toggleExamPdfCollapse()" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold shrink-0 cursor-pointer flex items-center gap-1 shadow-xs">
-            <i class="fa-solid fa-expand text-[10px]"></i><span>Mở lại đề PDF</span>
+            <i class="fa-solid fa-expand text-[10px]"></i><span>Mở lại đề</span>
           </button>
         </div>
-        <div id="examRoomPdfViewer" class="${paneCls.pdfViewer}"></div>
+        <div id="examRoomPdfViewer" class="${paneCls.pdfViewer} ${activeViewMode === 'mst' ? 'hidden' : ''}"></div>
+        ${hasMstQuestions ? `<div id="examRoomMstViewer" class="flex-1 overflow-y-auto p-3 sm:p-4 bg-[#f3f6f5] ${activeViewMode === 'mst' ? '' : 'hidden'}"></div>` : ''}
       </div>
 
       <!-- Khung Ô Điền Đáp Án Trực Tuyến + Theo Dõi Quá Trình -->
@@ -13176,6 +13245,8 @@ const App = {
     const solPdfUrl = fastSolUrl || (hasSolPdfSource ? exam.solution_pdf_url : '');
 
     const showPdf = canViewAnswers && hasSolPdfSource && !this.state.hideSolutionPdfInDetail;
+    const hasMstQuestions = this.hasStructuredQuestions(exam);
+    const activeDetailMode = hasMstQuestions ? (showPdf ? (this.state.detailViewMode || 'mst') : 'mst') : 'pdf';
     const p4List = Array.isArray(exam.part4) ? exam.part4 : [];
     const isCollapsed = Boolean(this.state.collapseAnswerSheetInDetail);
     const curFilter = canViewAnswers ? (this.state.detailAnswerFilter || 'all') : 'all';
@@ -13310,9 +13381,25 @@ const App = {
             </div>
           </div>
 
+          ${hasMstQuestions ? `
+            <div class="mst-exam-tabs bg-white rounded-2xl p-2 border border-slate-200 shadow-xs flex flex-wrap items-center gap-2">
+              ${showPdf ? `
+                <button type="button" id="detailViewTab_pdf" onclick="App.setDetailViewMode('pdf')" class="mst-tab-btn ${activeDetailMode === 'pdf' ? 'is-active' : ''}">
+                  <i class="fa-solid fa-file-pdf mr-1"></i>Xem PDF Lời giải
+                </button>
+              ` : ''}
+              <button type="button" id="detailViewTab_mst" onclick="App.setDetailViewMode('mst')" class="mst-tab-btn ${activeDetailMode === 'mst' ? 'is-active' : ''}">
+                <i class="fa-solid fa-layer-group mr-1"></i>Xem từng câu &amp; Lời giải (MST)
+              </button>
+            </div>
+            <div id="submissionMstQuestionsSection" class="w-full bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden ${activeDetailMode === 'mst' ? '' : 'hidden'}">
+              <div id="submissionMstQuestionsHost" class="p-3 sm:p-4 bg-[#f3f6f5]"></div>
+            </div>
+          ` : ''}
+
           ${showPdf ? `
             <!-- PHẦN DƯỚI (TOÀN CHIỀU RỘNG): ĐỒNG BỘ 1 THANH CUỘN CHUNG VỚI TRANG XEM PDF LỜI GIẢI CHI TIẾT -->
-            <div id="submissionSolutionPdfSection" class="w-full min-h-[520px] bg-slate-900 rounded-2xl border border-slate-700 shadow-xl flex flex-col">
+            <div id="submissionSolutionPdfSection" class="w-full min-h-[520px] bg-slate-900 rounded-2xl border border-slate-700 shadow-xl flex flex-col ${hasMstQuestions && activeDetailMode === 'mst' ? 'hidden' : ''}">
               <div class="px-3 sm:px-4 py-2.5 bg-slate-800 rounded-t-2xl text-white flex flex-wrap items-center justify-between gap-2 text-xs font-bold shrink-0 border-b border-slate-700 lg:sticky lg:top-14 z-20">
                 <span class="flex items-center min-w-0 truncate text-white"><i class="fa-solid fa-file-pdf text-red-400 mr-2 text-sm shrink-0"></i><span class="truncate">File PDF Đáp Án &amp; Lời Giải Chi Tiết</span></span>
                 <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -13345,6 +13432,9 @@ const App = {
     `;
 
     this.syncScrollTopButtons();
+    if (hasMstQuestions) {
+      this.mountSubmissionDetailMstQuestions(exam, sub, canViewAnswers);
+    }
     if (showPdf) {
       if (fastSolUrl) {
         this.mountPdfViewer('submissionSolPdfViewer', fastSolUrl, { flowWithPage: true });
@@ -14127,6 +14217,17 @@ const App = {
 
                 <button
                   type="button"
+                  id="adminTabChibankBtn"
+                  onclick="App.setAdminMainTab('chibank')"
+                  class="ui-btn h-10 px-2 2xl:px-2.5 min-w-0 xl:flex-1 ${this.state.adminMainTab === 'chibank' ? 'bg-[#0a5149] text-white shadow-md shadow-teal-200 ring-2 ring-teal-600/30' : 'bg-emerald-50 hover:bg-emerald-100 text-[#0a5149] border border-emerald-200'}"
+                  title="Ngân hàng câu hỏi Chi-Bank: duyệt câu hỏi Toán 6–12, chọn câu vào giỏ soạn đề, xuất .tex và đẩy thẳng lên Đề thi"
+                >
+                  <i class="fa-solid fa-database shrink-0"></i>
+                  <span class="truncate">Chi-Bank</span>
+                </button>
+
+                <button
+                  type="button"
                   id="adminTabRewardsBtn"
                   onclick="App.setAdminMainTab('rewards')"
                   class="ui-btn h-10 px-2 2xl:px-3 min-w-0 xl:flex-1 ${this.state.adminMainTab === 'rewards' ? 'bg-amber-500 text-white shadow-md shadow-amber-200 ring-2 ring-amber-400/30' : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200'}"
@@ -14172,6 +14273,7 @@ const App = {
                   ${this.state.adminMainTab === 'exams' ? 'Quản lý đề thi theo Khối 6 – 12 và theo từng nhóm lớp, tải lên file PDF đề thi, đáp án và phân quyền dự thi.' : ''}
                   ${this.state.adminMainTab === 'homeworks' ? 'Giao Bài Tập Về Nhà theo nhóm lớp và quản lý kho Chuyên Đề / Phiếu Bài Tập theo lộ trình (Bảng Sheet & Cây Thư Mục).' : ''}
                   ${this.state.adminMainTab === 'readings' ? 'Thư viện Tài Liệu Tự Đọc tách riêng: nơi Giáo viên gửi thêm sổ tay công thức, tài liệu đọc thêm và bài giảng bổ sung cho học sinh.' : ''}
+                  ${this.state.adminMainTab === 'chibank' ? 'Ngân hàng câu hỏi Chi-Bank (Toán 6 – 12): lọc cây chương trình, nhặt câu vào giỏ soạn đề, xem trước, xuất .tex hoặc đẩy trực tiếp thành Đề thi tương tác.' : ''}
                   ${this.state.adminMainTab === 'rewards' ? 'Duyệt trao phần thưởng, quản lý kho quà đổi điểm và cộng điểm khuyến khích cho học sinh.' : ''}
                   ${this.state.adminMainTab === 'settings' ? 'Cập nhật hồ sơ & mật khẩu Giáo viên, khôi phục qua email, phân quyền xem điểm và quản trị dữ liệu.' : ''}
                 </span>
@@ -14184,6 +14286,11 @@ const App = {
 
           ${this.state.adminMainTab === 'rewards' ? this.renderAdminRewardsSectionHtml() : ''}
           ${this.state.adminMainTab === 'readings' ? this.renderReadingLibrarySectionHtml('admin') : ''}
+          ${this.state.adminMainTab === 'chibank' ? `
+            <section id="adminChiBankSection" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+              <div id="chiBankMountHost" class="min-h-[600px]"></div>
+            </section>
+          ` : ''}
 
           ${this.state.adminMainTab === 'students' ? `
           <!-- Section 1: Quản Lý Học Sinh -->
@@ -14991,6 +15098,7 @@ const App = {
 
   // --- HÀM CHUYỂN TAB ĐA NHIỆM CHO GIÁO VIÊN & HỌC SINH ---
   setAdminMainTab(tab) {
+    this.unmountChiBankIfNeeded();
     this.state.activeSubmissionDetailId = null;
     this.state.currentDetailSubId = null;
     this.state.adminMainTab = tab;
@@ -14999,11 +15107,474 @@ const App = {
   },
 
   setStudentMainTab(tab) {
+    this.unmountChiBankIfNeeded();
     this.state.activeSubmissionDetailId = null;
     this.state.currentDetailSubId = null;
     this.state.studentMainTab = tab;
     this.render();
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  },
+
+  // --- NGÂN HÀNG CHI-BANK & XEM CÂU HỎI MST ---
+  unmountChiBankIfNeeded() {
+    if (this._activeChiBankInstance && typeof this._activeChiBankInstance.destroy === 'function') {
+      try { this._activeChiBankInstance.destroy(); } catch (_) {}
+    }
+    this._activeChiBankInstance = null;
+  },
+
+  mountChiBankTab(isAdmin = false) {
+    if (typeof document === 'undefined') return null;
+    const host = document.getElementById('chiBankMountHost');
+    if (!host) return null;
+    this.unmountChiBankIfNeeded();
+    if (typeof ChiBankView === 'undefined' || typeof ChiBankView.mount !== 'function') {
+      host.innerHTML = '<div class="p-8 text-center text-sm text-slate-500">Chưa nạp mô-đun Ngân hàng Chi-Bank. Vui lòng tải lại trang.</div>';
+      return null;
+    }
+    this._activeChiBankInstance = ChiBankView.mount(host, {
+      manifestUrl: 'bank/manifest.json',
+      figBaseUrl: 'bank/figs',
+      isAdmin: Boolean(isAdmin),
+      allowBasket: Boolean(isAdmin),
+      showSolutionsDefault: false,
+      onPublishExam: isAdmin ? (assembledExam) => this.publishExamFromChiBank(assembledExam) : null
+    });
+    return this._activeChiBankInstance;
+  },
+
+  async uploadJsonToServer(storageKey, dataObj) {
+    if (!this.isServerSyncEnabled() || !dataObj) {
+      throw new Error('Server sync unavailable');
+    }
+    const safeKey = String(storageKey || 'exam').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const objName = `${safeKey}_questions_${Date.now()}.json`;
+    const endpoint = `${this.SUPABASE_URL}/storage/v1/object/${this.SUPABASE_BUCKET}/${objName}`;
+    const headers = this.getSupabaseHeaders({
+      'Content-Type': 'application/json',
+      'cache-control': '31536000',
+      'x-upsert': 'true'
+    });
+    const bodyStr = JSON.stringify(dataObj);
+    const res = await fetch(endpoint, { method: 'POST', headers, body: bodyStr });
+    if (!res || !res.ok) {
+      const errText = res && typeof res.text === 'function' ? await res.text().catch(() => '') : '';
+      const err = new Error(errText || `Upload JSON HTTP ${res ? res.status : 0}`);
+      err.status = res ? res.status : 0;
+      throw err;
+    }
+    return `${this.SUPABASE_URL}/storage/v1/object/public/${this.SUPABASE_BUCKET}/${objName}`;
+  },
+
+  compactQuestionsForState(questions) {
+    if (!Array.isArray(questions)) return [];
+    return questions.map((q, idx) => ({
+      id: q.id || `q_${idx + 1}`,
+      num: q.num != null ? q.num : (idx + 1),
+      part: q.part || (q.t === 'DS' ? 2 : (q.t === 'TLN' ? 3 : (q.t === 'TL' ? 4 : 1))),
+      id6: q.id6 || '',
+      g: q.g || '',
+      s: q.s || '',
+      c: q.c || '',
+      lv: q.lv || '',
+      ls: q.ls || '',
+      tp: q.tp || '',
+      t: q.t || 'TN',
+      q: q.q || '',
+      ch: Array.isArray(q.ch) ? q.ch.map(c => ({ text: c.text || '', ok: Boolean(c.ok || c.isTrue) })) : [],
+      sa: q.sa || '',
+      sol: q.sol || '',
+      hasTikz: Boolean(q.hasTikz),
+      figs: q.figs && typeof q.figs === 'object' ? q.figs : {}
+    }));
+  },
+
+  async attachQuestionsToExam(exam, questions) {
+    if (!exam || !Array.isArray(questions) || questions.length === 0) return exam;
+    const compact = this.compactQuestionsForState(questions);
+    if (!this._examQuestionsCache) this._examQuestionsCache = {};
+    this._examQuestionsCache[exam.id] = compact;
+    exam.questions_count = compact.length;
+
+    let uploadedUrl = '';
+    if (this.isServerSyncEnabled()) {
+      try {
+        uploadedUrl = await this.uploadJsonToServer(exam.id, compact);
+      } catch (_) {
+        uploadedUrl = '';
+      }
+    }
+
+    if (uploadedUrl) {
+      exam.questions_url = uploadedUrl;
+      delete exam.questions_data;
+    } else {
+      const approxBytes = JSON.stringify(compact).length;
+      if (approxBytes <= 180000) {
+        exam.questions_data = compact;
+      } else {
+        // Giữ tối đa phần vừa gọn trong state nếu không thể đẩy JSON lên Storage
+        exam.questions_data = compact.map(q => Object.assign({}, q, { sol: (q.sol || '').slice(0, 600) }));
+      }
+    }
+    return exam;
+  },
+
+  hasStructuredQuestions(exam) {
+    if (!exam) return false;
+    if (Array.isArray(exam.questions_data) && exam.questions_data.length > 0) return true;
+    if (exam.questions_url && String(exam.questions_url).trim()) return true;
+    if (this._examQuestionsCache && Array.isArray(this._examQuestionsCache[exam.id]) && this._examQuestionsCache[exam.id].length > 0) return true;
+    return false;
+  },
+
+  async loadExamQuestions(exam) {
+    if (!exam) return [];
+    if (!this._examQuestionsCache) this._examQuestionsCache = {};
+    if (Array.isArray(this._examQuestionsCache[exam.id]) && this._examQuestionsCache[exam.id].length > 0) {
+      return this._examQuestionsCache[exam.id];
+    }
+    if (Array.isArray(exam.questions_data) && exam.questions_data.length > 0) {
+      this._examQuestionsCache[exam.id] = exam.questions_data;
+      return exam.questions_data;
+    }
+    if (exam.questions_url) {
+      const res = await fetch(exam.questions_url);
+      if (!res.ok) throw new Error(`Không tải được dữ liệu câu hỏi (${res.status})`);
+      const data = await res.json();
+      const arr = Array.isArray(data) ? data : (Array.isArray(data.questions) ? data.questions : []);
+      this._examQuestionsCache[exam.id] = arr;
+      return arr;
+    }
+    return [];
+  },
+
+  async publishExamFromChiBank(assembledExam) {
+    if (!assembledExam || !Array.isArray(assembledExam.questions) || assembledExam.questions.length === 0) {
+      this.notify('Giỏ đề chưa có câu hỏi nào để xuất bản!', 'warning', 'Chưa có câu hỏi');
+      return null;
+    }
+    const ak = assembledExam.answerKey || { p1: [], p2: [], p3: [], p4: [] };
+    const draft = {
+      p1: Array.isArray(ak.p1) ? ak.p1 : [],
+      p2: Array.isArray(ak.p2) ? ak.p2 : [],
+      p3: Array.isArray(ak.p3) ? ak.p3 : [],
+      p4: Array.isArray(ak.p4) ? ak.p4 : [],
+      scoring: { mode: 'equal', p1Total: '', p2Total: '', p3Total: '', p4Total: '' },
+      qPoints: { p1: [], p2: [], p3: [], p4: [] }
+    };
+    const parts = this.buildPartsFromDraft(draft);
+    const grade = parseInt(assembledExam.grade, 10) || 12;
+    const examId = 'EXAM-CB-' + Date.now();
+    const title = (assembledExam.title || '').trim() || `Đề Chi-Bank Toán ${grade} (${assembledExam.questions.length} câu)`;
+
+    const finalExam = this.normalizeExamRecord({
+      id: examId,
+      title: title,
+      description: this.buildExamStructureDesc(parts),
+      grade: grade,
+      category: grade === 12 ? 'THPTQG' : (grade === 9 ? 'TS10' : 'GK1'),
+      roundLabel: 'Chi-Bank',
+      time_minutes: assembledExam.time_minutes || (assembledExam.questions.length <= 15 ? 45 : 90),
+      is_active: true,
+      allow_view_answers: true,
+      access_type: 'all',
+      allowed_all: true,
+      allowed_classes: [],
+      allowed_grades: [grade],
+      allowed_students: [],
+      pdf_url: '',
+      pdf_name: '',
+      solution_pdf_url: '',
+      solution_pdf_name: '',
+      scoring: parts.scoring,
+      part1: parts.part1,
+      part2: parts.part2,
+      part3: parts.part3,
+      part4: parts.part4,
+      source: 'chibank'
+    });
+
+    await this.attachQuestionsToExam(finalExam, assembledExam.questions);
+    this.state.exams.unshift(finalExam);
+    this.saveData({ markAdminDirty: true, skipAutoPush: true });
+    this.pushAdminStateToCloud({ manual: false });
+    this.notify(`Đã đẩy "${title}" (${assembledExam.questions.length} câu) lên mục Đề Thi và đồng bộ Cloud!`, 'success', 'Đẩy đề Chi-Bank thành công');
+    return finalExam;
+  },
+
+  openMstQuestionsModal(opts = {}) {
+    if (typeof document === 'undefined') return;
+    const old = document.getElementById('mstQuestionsPreviewModal');
+    if (old) old.remove();
+
+    const title = opts.title || 'Xem câu hỏi (MST)';
+    const questions = Array.isArray(opts.questions) ? opts.questions : [];
+    const allowSolutions = opts.allowSolutions !== false;
+
+    const modal = document.createElement('div');
+    modal.id = 'mstQuestionsPreviewModal';
+    modal.className = 'fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/70 backdrop-blur-sm';
+    modal.innerHTML = `
+      <div class="bg-white rounded-2xl w-full max-w-6xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden border border-slate-200">
+        <div class="px-4 py-3 bg-[#0a5149] text-white flex items-center justify-between gap-2 shrink-0">
+          <div class="flex items-center gap-2 min-w-0">
+            <i class="fa-solid fa-layer-group shrink-0"></i>
+            <h3 class="font-bold text-sm sm:text-base truncate">${title}</h3>
+            <span class="px-2 py-0.5 rounded-full bg-white/15 text-[11px] font-mono shrink-0">${questions.length} câu</span>
+          </div>
+          <button type="button" onclick="document.getElementById('mstQuestionsPreviewModal')?.remove()" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer shrink-0">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+        <div id="mstQuestionsModalBody" class="flex-1 overflow-y-auto p-3 sm:p-4 bg-[#f3f6f5]"></div>
+      </div>
+    `;
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) modal.remove();
+    });
+    document.body.appendChild(modal);
+
+    const body = document.getElementById('mstQuestionsModalBody');
+    if (!body) return;
+    if (typeof MathRenderer === 'undefined' || typeof MathRenderer.renderExamQuestionView !== 'function') {
+      body.innerHTML = '<div class="p-6 text-center text-sm text-slate-500">Chưa nạp MathRenderer.</div>';
+      return;
+    }
+    MathRenderer.renderExamQuestionView(body, questions, {
+      interactive: false,
+      showSolution: false,
+      cols: 2,
+      figBaseUrl: 'bank/figs',
+      hasPdf: Boolean(opts.hasPdf),
+      onOpenPdf: typeof opts.onOpenPdf === 'function' ? () => { modal.remove(); opts.onOpenPdf(); } : null
+    });
+    if (!allowSolutions) {
+      body.querySelectorAll('[data-mst-toggle-sol], [data-mst-toggle-all-sol], .mst-solution-box').forEach(el => el.remove());
+    }
+  },
+
+  async previewExamQuestionsMst(examId) {
+    const exam = this.state.exams.find(e => e.id === examId);
+    if (!exam) return;
+    const isStudent = this.state.currentUser && this.state.currentUser.role === 'student';
+    const allowSolutions = !isStudent || (exam.allow_view_answers !== false && this.state.settings?.allowStudentViewAnswers !== false);
+    try {
+      const qs = await this.loadExamQuestions(exam);
+      if (!qs.length) {
+        this.notify('Đề thi này chưa có dữ liệu câu hỏi cấu trúc (.tex / Chi-Bank).', 'info', 'Chưa có câu hỏi MST');
+        return;
+      }
+      this.openMstQuestionsModal({
+        title: `Xem câu hỏi (MST): ${exam.title}`,
+        questions: qs,
+        allowSolutions,
+        hasPdf: Boolean(exam.pdf_url),
+        onOpenPdf: exam.pdf_url ? () => this.previewAdminPdf(exam.id) : null
+      });
+    } catch (err) {
+      this.notify(err.message || 'Không tải được dữ liệu câu hỏi MST.', 'error', 'Lỗi tải câu hỏi');
+    }
+  },
+
+  triggerExamQuickTexUpload(examId) {
+    if (typeof document === 'undefined') return;
+    const exam = this.state.exams.find(e => e.id === examId);
+    if (!exam) return;
+    let inp = document.getElementById('quickExamTexUploadInput');
+    if (!inp) {
+      inp = document.createElement('input');
+      inp.type = 'file';
+      inp.id = 'quickExamTexUploadInput';
+      inp.accept = '.tex,text/plain';
+      inp.className = 'hidden';
+      document.body.appendChild(inp);
+    }
+    inp.onchange = (ev) => {
+      const file = ev.target.files && ev.target.files[0];
+      ev.target.value = '';
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async () => {
+        const raw = String(reader.result || '');
+        if (typeof TexQuestionParser === 'undefined') {
+          this.notify('Chưa nạp TexQuestionParser.', 'error');
+          return;
+        }
+        const parsed = TexQuestionParser.parseTexExam(raw, { idPrefix: exam.id });
+        if (!parsed.questions.length) {
+          this.notify(`Không tìm thấy khối \\begin{ex}...\\end{ex} nào trong ${file.name}.`, 'warning', 'Không có câu hỏi');
+          return;
+        }
+        await this.attachQuestionsToExam(exam, parsed.questions);
+        if (this.state.currentUser && this.state.currentUser.role === 'admin') {
+          this.saveData({ markAdminDirty: true });
+          this.renderPreservingScroll();
+        }
+        this.openMstQuestionsModal({
+          title: `${exam.title} (${file.name})`,
+          questions: parsed.questions,
+          allowSolutions: this.state.currentUser?.role === 'admin' || exam.allow_view_answers !== false,
+          hasPdf: Boolean(exam.pdf_url),
+          onOpenPdf: exam.pdf_url ? () => this.previewAdminPdf(exam.id) : null
+        });
+      };
+      reader.readAsText(file, 'utf-8');
+    };
+    inp.click();
+  },
+
+  buildMstUserAnswersMap(questions, answersObj) {
+    const map = {};
+    const ans = answersObj || {};
+    (questions || []).forEach(q => {
+      const part = q.part || (q.t === 'DS' ? 2 : (q.t === 'TLN' ? 3 : (q.t === 'TL' ? 4 : 1)));
+      const qNum = q.num;
+      if (part === 1 && ans.part1 && ans.part1[qNum]) {
+        map[q.id] = ans.part1[qNum];
+      } else if (part === 2 && ans.part2 && ans.part2[qNum]) {
+        map[q.id] = Object.assign({}, ans.part2[qNum]);
+      } else if (part === 3 && ans.part3 && ans.part3[qNum]) {
+        const raw = ans.part3[qNum];
+        map[q.id] = Array.isArray(raw) ? raw.join('') : String(raw || '');
+      }
+    });
+    return map;
+  },
+
+  syncMstAnswerToExamState(q, val) {
+    if (!q || !this.state.activeExam) return;
+    const part = q.part || (q.t === 'DS' ? 2 : (q.t === 'TLN' ? 3 : (q.t === 'TL' ? 4 : 1)));
+    const qId = q.num;
+    if (part === 1) {
+      if (val) this.state.answers.part1[qId] = val;
+      else delete this.state.answers.part1[qId];
+      this.updatePart1AnswerUI(qId, val || '');
+      this.refreshQuestionProgressDom('p1', qId);
+      this.updateProgressUi();
+    } else if (part === 2) {
+      if (!this.state.answers.part2[qId]) this.state.answers.part2[qId] = {};
+      ['a', 'b', 'c', 'd'].forEach(sub => {
+        if (val && typeof val[sub] === 'boolean') {
+          this.state.answers.part2[qId][sub] = val[sub];
+          this.updatePart2AnswerUI(qId, sub, val[sub]);
+        }
+      });
+      this.refreshQuestionProgressDom('p2', qId);
+      this.updateProgressUi();
+    } else if (part === 3) {
+      const p3Boxes = this.getPart3BoxCount(this.state.activeExam);
+      const clean = String(val || '').replace(/\s+/g, '').replace(/\./g, ',').slice(0, p3Boxes);
+      const arr = Array.from({ length: p3Boxes }, (_, i) => clean[i] || '');
+      this.state.answers.part3[qId] = arr;
+      if (typeof document !== 'undefined') {
+        for (let b = 0; b < p3Boxes; b++) {
+          const inp = document.getElementById(`split_box_${qId}_${b}`);
+          if (inp) {
+            inp.value = arr[b];
+            inp.classList.toggle('box-digit-filled', Boolean(arr[b]));
+          }
+        }
+      }
+      this.refreshQuestionProgressDom('p3', qId);
+      this.updateProgressUi();
+    }
+  },
+
+  setExamViewMode(mode) {
+    const next = mode === 'mst' ? 'mst' : 'pdf';
+    this.state.examViewMode = next;
+    if (typeof document === 'undefined') return;
+    const pdfEl = document.getElementById('examRoomPdfViewer');
+    const mstEl = document.getElementById('examRoomMstViewer');
+    const pdfTab = document.getElementById('examViewTab_pdf');
+    const mstTab = document.getElementById('examViewTab_mst');
+    if (pdfEl) pdfEl.classList.toggle('hidden', next !== 'pdf');
+    if (mstEl) mstEl.classList.toggle('hidden', next !== 'mst');
+    if (pdfTab) pdfTab.classList.toggle('is-active', next === 'pdf');
+    if (mstTab) mstTab.classList.toggle('is-active', next === 'mst');
+    if (next === 'mst' && this.state.activeExam) {
+      this.mountExamRoomMstQuestions(this.state.activeExam);
+    } else if (next === 'pdf' && this.state.activeExam && this.state.resolvedPdfUrl) {
+      this.mountPdfViewer('examRoomPdfViewer', this.state.resolvedPdfUrl, { flowWithPage: this.isExamStackedFlowMode() });
+    }
+  },
+
+  async mountExamRoomMstQuestions(ex) {
+    if (typeof document === 'undefined' || !ex) return;
+    const host = document.getElementById('examRoomMstViewer');
+    if (!host) return;
+    if (typeof MathRenderer === 'undefined' || typeof MathRenderer.renderExamQuestionView !== 'function') {
+      host.innerHTML = '<div class="p-6 text-center text-sm text-slate-500">Chưa nạp bộ hiển thị câu hỏi MST.</div>';
+      return;
+    }
+    host.innerHTML = '<div class="p-8 text-center text-xs text-slate-500"><i class="fa-solid fa-spinner fa-spin mr-1.5"></i>Đang nạp câu hỏi (MST)...</div>';
+    try {
+      const qs = await this.loadExamQuestions(ex);
+      if (!this.state.activeExam || this.state.activeExam.id !== ex.id) return;
+      if (!qs.length) {
+        host.innerHTML = '<div class="p-8 text-center text-xs text-slate-500">Đề thi chưa có dữ liệu câu hỏi MST.</div>';
+        return;
+      }
+      const userAnswers = this.buildMstUserAnswersMap(qs, this.state.answers);
+      MathRenderer.renderExamQuestionView(host, qs, {
+        interactive: true,
+        showSolution: false,
+        cols: 1,
+        figBaseUrl: 'bank/figs',
+        hasPdf: Boolean(ex.pdf_url),
+        userAnswers,
+        onOpenPdf: ex.pdf_url ? () => this.setExamViewMode('pdf') : null,
+        onAnswer: (q, val) => this.syncMstAnswerToExamState(q, val)
+      });
+      // Đang thi: ẩn nút xem lời giải trên từng thẻ câu hỏi
+      host.querySelectorAll('[data-mst-toggle-sol], [data-mst-toggle-all-sol], .mst-solution-box').forEach(el => el.remove());
+    } catch (err) {
+      host.innerHTML = `<div class="p-6 text-center text-xs text-rose-600">${err.message || 'Lỗi tải câu hỏi MST'}</div>`;
+    }
+  },
+
+  setDetailViewMode(mode) {
+    const next = mode === 'mst' ? 'mst' : 'pdf';
+    this.state.detailViewMode = next;
+    if (typeof document === 'undefined') return;
+    const pdfSec = document.getElementById('submissionSolutionPdfSection');
+    const mstSec = document.getElementById('submissionMstQuestionsSection');
+    const pdfTab = document.getElementById('detailViewTab_pdf');
+    const mstTab = document.getElementById('detailViewTab_mst');
+    if (pdfSec) pdfSec.classList.toggle('hidden', next !== 'pdf');
+    if (mstSec) mstSec.classList.toggle('hidden', next !== 'mst');
+    if (pdfTab) pdfTab.classList.toggle('is-active', next === 'pdf');
+    if (mstTab) mstTab.classList.toggle('is-active', next === 'mst');
+  },
+
+  async mountSubmissionDetailMstQuestions(exam, sub, canViewAnswers) {
+    if (typeof document === 'undefined' || !exam) return;
+    const host = document.getElementById('submissionMstQuestionsHost');
+    if (!host || typeof MathRenderer === 'undefined') return;
+    host.innerHTML = '<div class="p-8 text-center text-xs text-slate-500"><i class="fa-solid fa-spinner fa-spin mr-1.5"></i>Đang nạp câu hỏi & lời giải (MST)...</div>';
+    try {
+      const qs = await this.loadExamQuestions(exam);
+      if (!qs.length) {
+        host.innerHTML = '<div class="p-6 text-center text-xs text-slate-500">Không có dữ liệu câu hỏi MST.</div>';
+        return;
+      }
+      const userAnswers = this.buildMstUserAnswersMap(qs, sub ? sub.answers : {});
+      MathRenderer.renderExamQuestionView(host, qs, {
+        interactive: false,
+        showSolution: false,
+        cols: 2,
+        figBaseUrl: 'bank/figs',
+        userAnswers,
+        hasPdf: Boolean(exam.solution_pdf_url),
+        onOpenPdf: exam.solution_pdf_url ? () => this.setDetailViewMode('pdf') : null
+      });
+      if (!canViewAnswers) {
+        host.querySelectorAll('[data-mst-toggle-sol], [data-mst-toggle-all-sol], .mst-solution-box').forEach(el => el.remove());
+      }
+    } catch (err) {
+      host.innerHTML = `<div class="p-6 text-center text-xs text-rose-600">${err.message || 'Lỗi tải câu hỏi MST'}</div>`;
+    }
   },
 
   // Modal cập nhật file PDF Đề Thi, PDF Lời Giải & Bảng Đáp Án Chấm Điểm 3 Phần
@@ -15251,9 +15822,15 @@ const App = {
                   <button type="button" onclick="App.previewAdminPdf('${ex.id}')" class="ui-btn bg-red-50 hover:bg-red-100 border border-red-200 text-red-700" title="Xem trực tiếp file PDF đề thi">
                     <i class="fa-solid fa-file-pdf shrink-0"></i><span>Xem PDF Đề</span>
                   </button>
-                  <button type="button" onclick="App.showExamLayoutModal('${ex.id}')" class="ui-btn bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700" title="Xem trước & chọn cách hiển thị Đề PDF và Ô điền đáp án">
-                    <i class="fa-solid fa-table-columns shrink-0"></i><span class="sm:hidden">Bố cục thi</span><span class="hidden sm:inline">Xem trước bố cục</span>
-                  </button>
+                  ${this.hasStructuredQuestions(ex) ? `
+                    <button type="button" onclick="App.previewExamQuestionsMst('${ex.id}')" class="ui-btn bg-[#0a5149] hover:bg-[#063630] text-white shadow-2xs" title="Xem từng câu hỏi chuẩn MST với KaTeX & lời giải">
+                      <i class="fa-solid fa-layer-group shrink-0"></i><span>Xem câu hỏi (MST)</span>
+                    </button>
+                  ` : `
+                    <button type="button" onclick="App.triggerExamQuickTexUpload('${ex.id}')" class="ui-btn bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800" title="Tải file .tex để bóc tách và xem từng câu hỏi chuẩn MST">
+                      <i class="fa-solid fa-file-code shrink-0"></i><span>Tải .tex xem MST</span>
+                    </button>
+                  `}
                   ${ex.solution_pdf_url ? `
                     <button type="button" onclick="App.previewAdminSolutionPdf('${ex.id}')" class="xs:col-span-2 sm:col-span-1 ui-btn bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700" title="Xem trực tiếp file PDF đáp án và lời giải">
                       <i class="fa-solid fa-file-shield shrink-0"></i><span>PDF Đáp Án</span>
@@ -17317,9 +17894,21 @@ const App = {
       merge: Boolean(options.merge),
       sourceType: isTex ? 'tex' : 'txt'
     });
+    if (isTex && typeof TexQuestionParser !== 'undefined' && typeof TexQuestionParser.parseTexExam === 'function') {
+      try {
+        const parsedExam = TexQuestionParser.parseTexExam(str, { idPrefix: 'tex' });
+        if (parsedExam && Array.isArray(parsedExam.questions) && parsedExam.questions.length > 0) {
+          if (!this.state.answerKeyDraft) this.initAnswerKeyDraft();
+          this.state.answerKeyDraft.parsedQuestions = parsedExam.questions;
+        }
+      } catch (_) {}
+    }
     this.refreshAnswerKeyEditor();
-    if (res.totalMatched > 0) {
-      this.notify(`Đã tự động điền ${res.summaryText} từ ${sourceLabel}!`, 'success', 'Nhập đáp án tự động');
+    const mstNote = (this.state.answerKeyDraft && Array.isArray(this.state.answerKeyDraft.parsedQuestions) && this.state.answerKeyDraft.parsedQuestions.length > 0)
+      ? ` & bóc tách ${this.state.answerKeyDraft.parsedQuestions.length} câu hỏi MST`
+      : '';
+    if (res.totalMatched > 0 || mstNote) {
+      this.notify(`Đã tự động điền ${res.summaryText}${mstNote} từ ${sourceLabel}!`, 'success', 'Nhập đáp án tự động');
     } else {
       this.notify(`Không tìm thấy mẫu đáp án chuẩn trong ${sourceLabel}. Vui lòng kiểm tra định dạng!`, 'warning', 'Chưa nhận diện được đáp án');
     }
@@ -17518,9 +18107,16 @@ const App = {
             <span id="answerKeyProgressBadge" class="px-2 py-0.5 rounded-full text-[11px] font-mono ${comp.filled === comp.total && comp.total > 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-indigo-100 text-indigo-800'}">Đã nhập ${comp.filled}/${comp.total} câu TN${comp.p4Count > 0 ? ` • ${comp.p4Count} TL` : ''}</span>
             <span id="answerKeyTotalPointsBadge" class="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-extrabold bg-amber-100 text-amber-800 border border-amber-200">Tổng điểm: ${maxSum.maxTotal}đ</span>
           </div>
-          <button type="button" onclick="App.fillSampleAnswerKey()" class="text-[11px] font-bold text-indigo-600 hover:underline cursor-pointer">
-            <i class="fa-solid fa-bolt mr-1"></i>Điền mẫu thử
-          </button>
+          <div class="flex items-center gap-2">
+            ${Array.isArray(d.parsedQuestions) && d.parsedQuestions.length > 0 ? `
+              <button type="button" onclick="App.openMstQuestionsModal({ title: 'Xem câu hỏi vừa bóc tách (.tex)', questions: App.state.answerKeyDraft.parsedQuestions, allowSolutions: true })" class="px-2.5 py-1 rounded-lg bg-[#0a5149] hover:bg-[#063630] text-white font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer shadow-2xs">
+                <i class="fa-solid fa-layer-group"></i><span>Xem câu hỏi (MST · ${d.parsedQuestions.length})</span>
+              </button>
+            ` : ''}
+            <button type="button" onclick="App.fillSampleAnswerKey()" class="text-[11px] font-bold text-indigo-600 hover:underline cursor-pointer">
+              <i class="fa-solid fa-bolt mr-1"></i>Điền mẫu thử
+            </button>
+          </div>
         </div>
 
         <!-- Thanh công cụ Kéo thả / Tải File .TXT, .TEX hoặc Dán ảnh Ctrl+V -->
@@ -17754,7 +18350,7 @@ const App = {
     return `Cấu trúc ${segs.join(', ')} • Tổng ${maxSum.maxTotal} điểm.`;
   },
 
-  saveExamAnswerKey(examId) {
+  async saveExamAnswerKey(examId) {
     const exam = this.state.exams.find(e => e.id === examId);
     if (!exam) return;
     const parts = this.buildPartsFromDraft(this.state.answerKeyDraft);
@@ -17764,6 +18360,9 @@ const App = {
     exam.part4 = parts.part4;
     exam.scoring = parts.scoring;
     exam.description = this.buildExamStructureDesc(parts);
+    if (this.state.answerKeyDraft && Array.isArray(this.state.answerKeyDraft.parsedQuestions) && this.state.answerKeyDraft.parsedQuestions.length > 0) {
+      await this.attachQuestionsToExam(exam, this.state.answerKeyDraft.parsedQuestions);
+    }
 
     // Tự động chấm lại các bài đã nộp của đề này theo bảng đáp án & thang điểm mới
     const nowIso = new Date().toISOString();
@@ -18087,8 +18686,9 @@ const App = {
     const title = document.getElementById('newExamTitle').value.trim();
     const inputUrl = document.getElementById('newExamPdfUrl').value.trim();
     const isPlaceholderUrl = inputUrl.startsWith('File cục bộ:') || inputUrl.startsWith('Đang tự động lưu lên máy chủ:');
-    if (!this.state.tempSelectedPdfFile && (!inputUrl || isPlaceholderUrl)) {
-      this.notify('Vui lòng chọn file PDF đề thi từ máy tính hoặc nhập đường dẫn file PDF!', 'warning', 'Chưa có file PDF đề thi');
+    const hasParsedTexQs = Boolean(this.state.answerKeyDraft && Array.isArray(this.state.answerKeyDraft.parsedQuestions) && this.state.answerKeyDraft.parsedQuestions.length > 0);
+    if (!this.state.tempSelectedPdfFile && (!inputUrl || isPlaceholderUrl) && !hasParsedTexQs) {
+      this.notify('Vui lòng chọn file PDF đề thi, nhập đường dẫn PDF, hoặc tải file .TEX chứa câu hỏi!', 'warning', 'Chưa có file PDF / .TEX đề thi');
       return;
     }
 
@@ -18200,6 +18800,10 @@ const App = {
         part3: parts.part3,
         part4: parts.part4
       };
+
+      if (hasParsedTexQs) {
+        await this.attachQuestionsToExam(finalExam, this.state.answerKeyDraft.parsedQuestions);
+      }
 
       this.state.exams.unshift(finalExam);
       this.saveData({ markAdminDirty: true, skipAutoPush: true });
