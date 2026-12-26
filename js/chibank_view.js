@@ -130,6 +130,47 @@
 
   function isLoaded(q) { return typeof q.q === 'string'; }
 
+  function fillBody(q, b, base) {
+    const figs = {};
+    Object.keys(b.figs || {}).forEach(function (h) {
+      figs[h] = { url: base + '/f/' + h.slice(0, 2) + '/' + h + '.webp', w: b.figs[h][0], h: b.figs[h][1] };
+    });
+    q.ch = (b.ch || []).map(function (text, i) { return { text: text, ok: b.ok[i] === '1' }; });
+    q.sa = b.sa || '';
+    q.sol = b.sol || '';
+    if (b.p) q.p = b.p;
+    q.figs = figs;
+    q.q = b.q;
+    return q;
+  }
+
+  // ---------- Đề giữa kì, cuối kì (bank/v2/de.json và d/<mã đề>.json, do cloud/xuat_de_thi.mjs tạo) ----------
+
+  /** Danh sách đề: [{id, ten, ki, lop, mon, nam, n: [TN, DS, TLN, TL], cham, phut, v, thieu}] */
+  function loadPapers(baseDir) {
+    const memo = 'de:' + baseDir;
+    if (!_fileCache.has(memo)) {
+      const job = fetch(baseDir + '/de.json', { cache: 'no-cache' }).then(function (res) {
+        if (!res.ok) throw new Error('Không tải được danh sách đề (' + res.status + ')');
+        return res.json();
+      }).then(function (d) { return d.de; });
+      job.catch(function () { _fileCache.delete(memo); });
+      _fileCache.set(memo, job);
+    }
+    return _fileCache.get(memo);
+  }
+
+  /** Câu hỏi của một đề, đã có đủ nội dung. Mã câu giống mã ở phần luyện theo bài nên dùng chung kết quả đã làm. */
+  async function loadPaper(baseDir, paper) {
+    return (await fetchJson(baseDir + '/d/' + paper.id + '.json?v=' + paper.v)).map(function (b) {
+      const m = /^(.)(.)(.)\.(.+)$/.exec(b.b || '') || [];
+      return fillBody({
+        id: 'cb_' + b.id, id6: '', g: m[1] || '', s: m[2] || '', c: m[3] || '', ls: m[4] || '', tp: b.tp || '_',
+        lv: b.lv, t: b.t, hasTikz: Boolean(b.figs)
+      }, b, baseDir);
+    });
+  }
+
   /** Tải nội dung cho các câu còn thiếu, ghi thẳng vào từng câu */
   async function loadBodies(list) {
     const groups = new Map();
@@ -150,17 +191,8 @@
         groups.get(url).forEach(function (q) {
           const b = byId.get(q.id);
           if (!b) throw new Error('Thiếu nội dung câu ' + q.id);
-          const figs = {};
-          Object.keys(b.figs || {}).forEach(function (h) {
-            figs[h] = { url: q._at.base + '/f/' + h.slice(0, 2) + '/' + h + '.webp', w: b.figs[h][0], h: b.figs[h][1] };
-          });
           q.id6 = b.id6;
-          q.ch = (b.ch || []).map(function (text, i) { return { text: text, ok: b.ok[i] === '1' }; });
-          q.sa = b.sa || '';
-          q.sol = b.sol || '';
-          if (b.p) q.p = b.p;
-          q.figs = figs;
-          q.q = b.q;
+          fillBody(q, b, q._at.base);
         });
       }
     }
@@ -1116,7 +1148,7 @@
     mount: mount,
     fetchManifest: fetchManifest,
     loadChapter: loadChapter,
-    loadBodies: loadBodies,
+    loadBodies: loadBodies, loadPapers: loadPapers, loadPaper: loadPaper,
     isLoaded: isLoaded,
     subjectsOf: subjectsOf,
     inOrder: inOrder,

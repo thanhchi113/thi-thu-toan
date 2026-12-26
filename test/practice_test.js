@@ -147,5 +147,42 @@ all.forEach((q, i) => {
   assert.ok(!m, 'Lộ mã lệnh ' + (m && m[0]) + ' ở câu ' + q.id);
 });
 
+// 8. Đề giữa kì, cuối kì
+const papers = await Bank.loadPapers('bank/v2');
+assert.ok(papers.length > 300, 'Có đủ đề');
+assert.strictEqual(new Set(papers.map((p) => p.id)).size, papers.length);
+assert.strictEqual(new Set(papers.map((p) => [p.ten, p.ki, p.lop, p.nam].join('|'))).size, papers.length, 'Tên đề không trùng nhau');
+assert.strictEqual(fs.readdirSync(path.join(goc, 'bank/v2/d')).length, papers.length, 'Không có tệp đề thừa');
+const khoCau = new Map(all.map((q) => [q.id, q]));
+let cauDe = 0;
+for (const p of papers) {
+  assert.ok(/^(GK|CK)[12]$/.test(p.ki) && p.lop >= 6 && p.lop <= 12 && p.phut > 0 && dsMon.some((m) => m.key === p.mon), 'Thông tin đề ' + p.id);
+  const qs = await Bank.loadPaper('bank/v2', p);
+  cauDe += qs.length;
+  assert.strictEqual(new Set(qs.map((q) => q.id)).size, qs.length, 'Câu trong đề không lặp ' + p.id);
+  assert.deepStrictEqual(['TN', 'DS', 'TLN', 'TL'].map((k) => qs.filter((q) => q.t === k).length), p.n, 'Số câu của đề ' + p.id);
+  assert.strictEqual(qs.filter(P.canGrade).length, p.cham, 'Số câu máy chấm của đề ' + p.id);
+  qs.forEach((q) => {
+    assert.ok(q.q && Bank.isLoaded(q));
+    const k = khoCau.get(q.id);
+    if (k) assert.ok(k.q === q.q && JSON.stringify(k.ch) === JSON.stringify(q.ch), 'Cùng mã câu thì cùng nội dung ' + q.id);
+    if (!process.argv.includes('--bo-qua-hinh')) Object.values(q.figs).forEach((f) => { if (!coHinh.has(f.url)) { assert.ok(fs.existsSync(path.join(goc, f.url)), 'Có hình ' + f.url); coHinh.add(f.url); } });
+  });
+  if (p.cham) {
+    const bai = Object.fromEntries(qs.filter(P.canGrade).map((q) => [q.id, right(q)]));
+    assert.strictEqual(P.gradeExam(qs, bai).score, 10, 'Làm đúng hết câu máy chấm được thì 10 điểm: đề ' + p.id);
+    assert.strictEqual(P.gradeExam(qs, {}).score, 0);
+  }
+  if (p.id % 7 === 0) qs.forEach((q) => {
+    assert.ok(!/data-mst-ok|data-mst-reveal|mst-solution|is-correct/.test(MR.renderQuestionCardHtml(q, { interactive: P.canGrade(q), hideAnswer: true, footHtml: '', topicLabel: ' ' })), 'Lộ đáp án: ' + q.id);
+    const m = /\\[a-zA-Z]{3,}/.exec([q.q, q.sol, q.p || ''].concat(q.ch.map((c) => c.text)).map(chu).join(' '));
+    assert.ok(!m, 'Lộ mã lệnh ' + (m && m[0]) + ' ở câu ' + q.id);
+  });
+}
+const loc = (f) => P.filterPapers(papers, f).length;
+assert.strictEqual(['GK1', 'CK1', 'GK2', 'CK2'].reduce((n, ki) => n + loc({ mon: 'toan', lop: 12, ki }), 0), loc({ mon: 'toan', lop: 12 }));
+assert.ok(loc({ mon: 'toan', text: 'ha noi cuoi' }) > 0 && loc({ text: 'khong co truong nay' }) === 0, 'Tìm không cần dấu');
+console.log('[OK] Đề giữa kì, cuối kì: ' + papers.length + ' đề, ' + cauDe + ' lượt câu');
+
 console.log('[OK] Luyện tập: ' + nodes.length + ' mục, ' + all.length + ' câu, chấm được ' + JSON.stringify(count(can)) + ', ' + coHinh.size + ' hình, đọc thử ' + dongHo + ' câu');
 })().catch((e) => { console.error(e); process.exit(1); });

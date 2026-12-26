@@ -2607,3 +2607,12 @@ button.lt-caret { cursor: pointer; }
 .mst-ipa { font-family: "Segoe UI", "Noto Sans", "DejaVu Sans", sans-serif; }
 .mst-sign { text-align: right; font-style: italic; }
 .mst-greet { font-style: italic; }
+
+/* Đề giữa kì, cuối kì */
+.lt-paper-filters { display: flex; flex-direction: column; gap: 8px; }
+.lt-papers { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 12px; }
+.lt-paper { display: flex; flex-direction: column; gap: 6px; padding: 14px; background: var(--mst-surface); border: 1px solid var(--mst-border); border-radius: var(--mst-radius-card); }
+.lt-paper h4 { margin: 0; font-size: 14px; font-weight: 800; line-height: 1.4; color: var(--mst-text); }
+.lt-paper p { margin: 0; font-size: 12.5px; line-height: 1.5; }
+.lt-paper-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: auto; padding-top: 6px; }
+.lt-paper-foot .lt-ok { margin-right: auto; font-size: 12.5px; }

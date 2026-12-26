@@ -1,6 +1,7 @@
 /**
  * PracticeView: mục "Luyện tập" của học sinh.
  * Mục lục Lớp → Chương → Bài → Dạng mở/gọn được, làm từng câu và chấm ngay, thi thử có đồng hồ.
+ * Có thêm mục đề giữa kì, cuối kì: chọn nguyên một đề để thi có giờ hoặc làm từng câu.
  * Dùng chung kho câu hỏi với ChiBankView. Kết quả chỉ lưu trên máy của học sinh, không gửi lên máy chủ.
  */
 (function (root, factory) {
@@ -15,6 +16,9 @@
   const LEVELS = [['N', 'NB', 'Nhận biết'], ['H', 'TH', 'Thông hiểu'], ['V', 'VD', 'Vận dụng'], ['C', 'VDC', 'Vận dụng cao']];
   const STATUSES = [['ALL', 'Tất cả câu'], ['NEW', 'Chưa làm'], ['BAD', 'Làm sai']];
   const PARTS = [['TN', 'Phần I. Trắc nghiệm nhiều lựa chọn'], ['DS', 'Phần II. Trắc nghiệm đúng sai'], ['TLN', 'Phần III. Trả lời ngắn']];
+  const EXAM_PARTS = PARTS.concat([['TL', 'Tự luận (làm ra giấy, xem lời giải sau khi nộp)']]);
+  const TERMS = [['GK1', 'Giữa kì 1'], ['CK1', 'Cuối kì 1'], ['GK2', 'Giữa kì 2'], ['CK2', 'Cuối kì 2']];
+  const PAPER_STEP = 24;
   const PRESETS = [
     { ten: 'Đề nhanh', n: { TN: 6, DS: 1, TLN: 3 }, phut: 15 },
     { ten: 'Đề vừa', n: { TN: 8, DS: 2, TLN: 4 }, phut: 45 },
@@ -155,13 +159,23 @@
   function gradeExam(questions, answers) {
     const parts = {};
     let got = 0, max = 0;
-    questions.forEach(function (q) {
+    questions.filter(canGrade).forEach(function (q) {
       const t = typeOf(q), w = weightOf(q), r = gradeOne(q, answers[q.id]);
       const p = parts[t] || (parts[t] = { n: 0, ok: 0, got: 0, max: 0 });
       p.n++; p.max += w; p.got += w * r.ratio; if (r.ok) p.ok++;
       got += w * r.ratio; max += w;
     });
     return { score: max ? Math.round(got / max * 1000) / 100 : 0, parts: parts };
+  }
+
+  /** Lọc danh sách đề. f: {mon, lop, ki, text}; mục nào để trống thì không lọc. Tìm không cần dấu, đủ mọi từ. */
+  function filterPapers(papers, f) {
+    const words = fold(f.text).split(/\s+/).filter(Boolean);
+    return papers.filter(function (p) {
+      const name = words.length ? fold(p.ten + ' ' + p.nam) : '';
+      return (!f.mon || p.mon === f.mon) && (!f.lop || p.lop === f.lop) && (!f.ki || p.ki === f.ki) &&
+        words.every(function (w) { return name.indexOf(w) >= 0; });
+    });
   }
 
   function shuffle(arr, rnd) {
@@ -234,7 +248,8 @@
         type: 'ALL', levels: {}, status: 'ALL', cols: 1, page: 1,
         view: 'practice', questions: [], answers: {}, checked: {}, shown: {},
         want: Object.assign({}, PRESETS[0].n), minutes: PRESETS[0].phut,
-        exam: null, result: null, askSubmit: false
+        exam: null, result: null, askSubmit: false,
+        papers: null, papersError: false, paper: null, paperBusy: '', pf: { mon: 'toan', lop: Number(o.grade) || 12, ki: '', text: '' }, paperMax: PAPER_STEP
       });
     }
     const st = _memory.get(userKey);
@@ -268,7 +283,7 @@
     function isNarrow() { return Boolean(root.matchMedia && root.matchMedia('(max-width: 1023px)').matches); }
 
     function syncMenu() {
-      const hideMenu = st.view === 'exam' || st.view === 'result';
+      const hideMenu = st.view === 'exam' || st.view === 'result' || st.view === 'papers' || Boolean(st.paper);
       $('.lt-root').classList.toggle('is-menu-hidden', hideMenu || (st.menuHidden && !isNarrow()));
       $('.mst-sidebar').classList.toggle('is-open', st.drawer && !hideMenu);
       $('.mst-sidebar-backdrop').classList.toggle('is-open', st.drawer && !hideMenu && isNarrow());
@@ -322,6 +337,7 @@
     }
 
     function scopeLabel() {
+      if (st.paper) return st.paper.ten;
       const m = Bank.subjectsOf(st.manifest).find(function (x) { return x.key === st.mon; });
       return (m ? [m] : []).concat(findPath(st.menu || [], st.sel)).map(function (n) { return n.label; }).join(' › ');
     }
@@ -370,6 +386,8 @@
           '<button type="button" class="mst-util-btn" data-lt-sol>' + (show ? 'Ẩn lời giải' : 'Xem lời giải') + '</button>' +
           (gradable && !checked ? '<button type="button" class="mst-util-btn is-primary" data-lt-check><i class="fa-solid fa-check"></i> Kiểm tra</button>' : '') +
         '</div>';
+      } else if (!gradable) {
+        foot = '<span class="mst-muted">' + (mode === 'exam' ? 'Câu này máy không chấm. Làm ra giấy, nộp bài xong sẽ xem được lời giải.' : 'Câu này máy không chấm, hãy tự so với lời giải.') + '</span>';
       } else if (mode === 'result') {
         const r = gradeOne(q, a);
         const got = Math.round(weightOf(q) * r.ratio * 1000) / 1000;
@@ -427,7 +445,21 @@
       MR.renderMathInElementSafe(mainEl);
     }
 
+    function modeTabsHtml() {
+      const paper = st.view === 'papers' || Boolean(st.paper);
+      return '<div class="mst-ribbon-row"><div class="mst-ribbon-tabs">' +
+        '<button type="button" class="mst-tab-btn' + (paper ? '' : ' is-active') + '" aria-pressed="' + !paper + '" data-lt="by-topic"><i class="fa-solid fa-list-ul"></i> Luyện theo bài</button>' +
+        '<button type="button" class="mst-tab-btn' + (paper ? ' is-active' : '') + '" aria-pressed="' + paper + '" data-lt="papers"><i class="fa-solid fa-file-lines"></i> Đề giữa kì, cuối kì</button>' +
+      '</div></div>';
+    }
+
+    function resumeHtml() {
+      return st.exam ? '<div class="mst-tex-banner"><div><i class="fa-solid fa-stopwatch"></i> Đang làm dở một đề thi thử, đồng hồ vẫn chạy.</div>' +
+        '<button type="button" class="mst-util-btn is-primary" data-lt="resume">Làm tiếp</button></div>' : '';
+    }
+
     function menuBtnHtml() {
+      if (st.paper) return '<button type="button" class="mst-util-btn" data-lt="papers"><i class="fa-solid fa-arrow-left"></i> Danh sách đề</button>';
       return '<button type="button" class="mst-util-btn" data-lt="menu"><i class="fa-solid fa-bars"></i> Mục lục</button>';
     }
 
@@ -460,12 +492,13 @@
       }
 
       mainEl.innerHTML =
-        (st.exam ? '<div class="mst-tex-banner"><div><i class="fa-solid fa-stopwatch"></i> Đang làm dở một đề thi thử, đồng hồ vẫn chạy.</div>' +
-          '<button type="button" class="mst-util-btn is-primary" data-lt="resume">Làm tiếp</button></div>' : '') +
-        '<div class="mst-ribbon">' +
+        resumeHtml() +
+        '<div class="mst-ribbon">' + modeTabsHtml() +
           '<div class="mst-ribbon-row">' + menuBtnHtml() +
             '<div class="lt-scope" title="' + esc(scopeLabel()) + '">' + esc(scopeLabel() || 'Luyện tập') + '</div>' +
-            '<button type="button" class="mst-util-btn is-primary" data-lt="setup"' + (st.loading || st.error ? ' disabled' : '') + '><i class="fa-solid fa-stopwatch"></i> Thi thử mục này</button>' +
+            (st.paper
+              ? (st.paper.cham ? '<button type="button" class="mst-util-btn is-primary" data-lt-exam="' + st.paper.id + '"><i class="fa-solid fa-stopwatch"></i> Thi thử đề này</button>' : '')
+              : '<button type="button" class="mst-util-btn is-primary" data-lt="setup"' + (st.loading || st.error ? ' disabled' : '') + '><i class="fa-solid fa-stopwatch"></i> Thi thử mục này</button>') +
           '</div>' +
           '<div class="mst-ribbon-row"><div class="mst-ribbon-tabs">' +
             TYPES.map(function (t) {
@@ -493,6 +526,107 @@
       }
     }
 
+    // ---------- Đề giữa kì, cuối kì ----------
+
+    function paperCardHtml(p) {
+      const kinds = [['trắc nghiệm', 0], ['đúng sai', 1], ['trả lời ngắn', 2], ['tự luận', 3]].filter(function (k) { return p.n[k[1]]; })
+        .map(function (k) { return p.n[k[1]] + ' ' + k[0]; }).join(', ');
+      const best = store.get('dethi', {})[p.id];
+      const busy = st.paperBusy === String(p.id);
+      const total = p.n.reduce(function (a, b) { return a + b; }, 0);
+      return '<article class="lt-paper"><h4>' + esc(p.ten) + '</h4>' +
+        '<p class="mst-muted">' + (p.nam ? 'Năm học ' + esc(p.nam) + ' · ' : '') + total + ' câu: ' + kinds + (p.thieu ? '. Đề gốc còn ' + p.thieu + ' câu chưa đăng được' : '') + '</p>' +
+        '<div class="lt-paper-foot">' +
+          (best != null ? '<span class="lt-ok">Điểm cao nhất: <strong>' + vnNum(best) + '</strong></span>' : '') +
+          '<button type="button" class="mst-util-btn" data-lt-paper="' + p.id + '"' + (st.paperBusy ? ' disabled' : '') + '>' + (p.cham ? 'Làm từng câu' : 'Xem đề và lời giải') + '</button>' +
+          (p.cham ? '<button type="button" class="mst-util-btn is-primary" data-lt-exam="' + p.id + '"' + (st.paperBusy || st.exam ? ' disabled' : '') + '>' + (busy ? '<i class="fa-solid fa-spinner fa-spin"></i> Đang mở...' : '<i class="fa-solid fa-stopwatch"></i> Thi ' + p.phut + ' phút') + '</button>' : '') +
+        '</div></article>';
+    }
+
+    function paintPapers() {
+      const box = $('[data-lt-papers]');
+      if (!box) return;
+      if (!st.papers) {
+        box.innerHTML = st.papersError
+          ? '<div class="mst-empty-state"><i class="fa-solid fa-triangle-exclamation"></i><p>Không tải được đề. Kiểm tra mạng rồi thử lại.</p><button type="button" class="mst-util-btn is-primary" data-lt="papers">Thử lại</button></div>'
+          : '<div class="mst-loading-state"><i class="fa-solid fa-spinner fa-spin"></i> Đang tải danh sách đề...</div>';
+        return;
+      }
+      const f = st.pf;
+      const mons = Bank.subjectsOf(st.manifest || {}).filter(function (m) { return st.papers.some(function (p) { return p.mon === m.key; }); });
+      const lops = GRADES.map(function (g) { return g[1]; }).filter(function (g) { return st.papers.some(function (p) { return p.mon === f.mon && p.lop === g; }); });
+      if (lops.length && lops.indexOf(f.lop) < 0) f.lop = lops[0];
+      const chip = function (name, v, label) {
+        const on = f[name] === v;
+        return '<button type="button" class="mst-chip-btn' + (on ? ' is-active' : '') + '" aria-pressed="' + on + '" data-lt-pf="' + name + '" data-v="' + esc(v) + '">' + esc(label) + '</button>';
+      };
+      const inTerm = function (ki) { return filterPapers(st.papers, { mon: f.mon, lop: f.lop, ki: ki, text: f.text }).length; };
+      const list = filterPapers(st.papers, f);
+      $('[data-lt-paper-filters]').innerHTML =
+        (mons.length > 1 ? '<div class="lt-subjects" role="group" aria-label="Môn học">' + mons.map(function (m) { return chip('mon', m.key, m.label); }).join('') + '</div>' : '') +
+        '<div class="lt-subjects" role="group" aria-label="Lớp">' + lops.map(function (g) { return chip('lop', g, 'Lớp ' + g); }).join('') + '</div>' +
+        '<div class="lt-subjects" role="group" aria-label="Kì thi">' + chip('ki', '', 'Tất cả (' + inTerm('') + ')') +
+          TERMS.filter(function (t) { return f.ki === t[0] || inTerm(t[0]); }).map(function (t) { return chip('ki', t[0], t[1] + ' (' + inTerm(t[0]) + ')'); }).join('') + '</div>';
+      box.innerHTML = (st.papersError ? '<p class="lt-bad" role="alert">Không mở được đề. Kiểm tra mạng rồi thử lại.</p>' : '') +
+        (list.length
+          ? '<div class="lt-papers">' + list.slice(0, st.paperMax).map(paperCardHtml).join('') + '</div>' +
+            (list.length > st.paperMax ? '<div class="mst-pagination"><button type="button" class="mst-util-btn" data-lt="more-papers">Xem thêm ' + Math.min(PAPER_STEP, list.length - st.paperMax) + ' đề</button></div>' : '')
+          : '<div class="mst-empty-state"><i class="fa-regular fa-folder-open"></i><p>Không có đề nào khớp. Thử tên trường khác hoặc chọn lớp, kì khác.</p></div>');
+    }
+
+    function renderPapers() {
+      mainEl.innerHTML = resumeHtml() +
+        '<div class="mst-ribbon">' + modeTabsHtml() + '<div data-lt-paper-filters class="lt-paper-filters"></div>' +
+          '<div class="mst-tree-search"><i class="fa-solid fa-magnifying-glass"></i><input type="search" data-lt-paper-query aria-label="Tìm đề theo tên trường, tỉnh" placeholder="Tìm theo tên trường, tỉnh..." /></div>' +
+        '</div><div data-lt-papers></div>';
+      $('[data-lt-paper-query]').value = st.pf.text;
+      paintPapers();
+    }
+
+    function openPapers() {
+      st.papersError = false;
+      go('papers');
+      if (st.papers) return;
+      Bank.loadPapers(baseDir).then(function (l) { st.papers = l; }, function () { st.papersError = true; }).then(function () {
+        if (alive && st.view === 'papers') paintPapers();
+      });
+    }
+
+    /** Tải một đề; đang chờ mà học sinh đã sang chỗ khác thì trả null */
+    async function fetchPaper(id) {
+      const p = (st.papers || []).concat(st.paper || []).find(function (x) { return String(x.id) === String(id); });
+      if (!p || st.paperBusy) return null;
+      const from = st.view;
+      st.paperBusy = String(id);
+      st.papersError = false;
+      if (from === 'papers') paintPapers();
+      let qs = null;
+      try { qs = await Bank.loadPaper(baseDir, p); } catch (_) { st.papersError = true; }
+      st.paperBusy = '';
+      if (!alive || st.view !== from) return null;
+      if (from === 'papers') paintPapers();
+      return qs && { paper: p, questions: qs };
+    }
+
+    async function practisePaper(id) {
+      const got = await fetchPaper(id);
+      if (!got) return;
+      loadId++; // bỏ lượt tải theo bài còn dở
+      st.paper = got.paper;
+      st.questions = got.questions;
+      st.loading = false;
+      st.error = '';
+      st.bodyError = false;
+      st.type = 'ALL'; st.levels = {}; st.status = 'ALL'; st.page = 1;
+      go('practice');
+    }
+
+    async function examPaper(id) {
+      if (st.exam) { go('exam'); return; }
+      const got = await fetchPaper(id);
+      if (got && !st.exam) beginExam(got.questions, got.paper.phut, got.paper.ten, got.paper.id);
+    }
+
     function availability() {
       const c = { TN: 0, DS: 0, TLN: 0 };
       st.questions.forEach(function (q) { if (canGrade(q)) c[typeOf(q)]++; });
@@ -508,7 +642,7 @@
       const have = availability();
       const hist = store.get('lichsu', []);
       mainEl.innerHTML =
-        '<div class="mst-ribbon"><div class="mst-ribbon-row">' + menuBtnHtml() +
+        '<div class="mst-ribbon">' + modeTabsHtml() + '<div class="mst-ribbon-row">' + menuBtnHtml() +
           '<div class="lt-scope">Thi thử: ' + esc(scopeLabel()) + '</div>' +
           '<button type="button" class="mst-util-btn" data-lt="practice"><i class="fa-solid fa-arrow-left"></i> Về luyện tập</button></div></div>' +
         '<section class="lt-panel"><h3>Chọn đề</h3><div class="lt-presets">' +
@@ -541,13 +675,19 @@
     }
 
     function partsHtml(questions, mode) {
-      let num = 0;
+      let num = 0, passage = '', passageAt = 0;
       const items = [];
-      const html = PARTS.map(function (p) {
+      // Các câu liền nhau chung một bài đọc: chỉ in bài đọc ở câu đầu
+      const once = function (q) {
+        if (!q.p) { passage = ''; return q; }
+        if (q.p !== passage) { passage = q.p; passageAt = num; return q; }
+        return Object.assign({}, q, { p: '', q: '\\textit{(Dùng bài đọc ở câu ' + passageAt + ')}\n\n' + q.q });
+      };
+      const html = EXAM_PARTS.map(function (p) {
         const qs = questions.filter(function (q) { return typeOf(q) === p[0]; });
         if (!qs.length) return '';
         return '<section class="mst-exam-section"><div class="mst-section-banner"><span>' + p[1] + '</span><span class="mst-section-count">' + qs.length + ' câu</span></div>' +
-          '<div class="mst-grid cols-1">' + qs.map(function (q) { num++; items.push({ q: q, num: num }); return cardHtml(q, num, mode); }).join('') + '</div></section>';
+          '<div class="mst-grid cols-1">' + qs.map(function (q) { num++; items.push({ q: q, num: num }); return cardHtml(once(q), num, mode); }).join('') + '</div></section>';
       }).join('');
       return { html: html, items: items };
     }
@@ -578,7 +718,7 @@
     function syncSubmit() {
       const box = $('[data-lt-submit-box]');
       if (!box) return;
-      const left = st.exam.questions.filter(function (q) { return !hasAnswer(q, st.exam.answers[q.id]); }).length;
+      const left = st.exam.questions.filter(function (q) { return canGrade(q) && !hasAnswer(q, st.exam.answers[q.id]); }).length;
       box.innerHTML = st.askSubmit
         ? '<span>' + (left ? 'Còn ' + left + ' câu chưa làm. ' : '') + 'Nộp bài?</span>' +
           '<button type="button" class="mst-util-btn" data-lt="cancel-submit">Làm tiếp</button>' +
@@ -614,11 +754,17 @@
       }
       // Trong lúc chờ, học sinh có thể đã rời mục này
       if (!alive || st.view !== 'setup' || st.exam) return;
+      beginExam(qs, st.minutes, scopeLabel());
+    }
+
+    /** paperId: mã đề giữa kì, cuối kì; để trống khi là đề ra ngẫu nhiên */
+    function beginExam(qs, minutes, scope, paperId) {
       const now = Date.now();
-      st.exam = { scope: scopeLabel(), questions: qs, answers: {}, startedAt: now, endsAt: now + st.minutes * 60000 };
+      const saved = { scope: scope, questions: qs, startedAt: now, endsAt: now + minutes * 60000, paperId: paperId || 0 };
+      st.exam = Object.assign({}, saved, { answers: {} });
       st.askSubmit = false;
       store.set('lam', null);
-      store.set('de', { scope: st.exam.scope, questions: qs, startedAt: now, endsAt: st.exam.endsAt });
+      store.set('de', saved);
       go('exam');
     }
 
@@ -632,7 +778,13 @@
       store.set('lichsu', [{ at: Date.now(), scope: ex.scope, score: g.score, n: ex.questions.length }].concat(store.get('lichsu', [])).slice(0, HISTORY_MAX));
       store.set('de', null);
       store.set('lam', null);
+      if (ex.paperId) {
+        const best = store.get('dethi', {});
+        best[ex.paperId] = Math.max(g.score, best[ex.paperId] || 0);
+        store.set('dethi', best);
+      }
       st.result = {
+        paperId: ex.paperId || 0,
         scope: ex.scope, questions: ex.questions, answers: ex.answers, score: g.score, parts: g.parts, late: Boolean(late),
         minutes: Math.max(1, Math.round((Math.min(Date.now(), ex.endsAt) - ex.startedAt) / 60000))
       };
@@ -650,10 +802,10 @@
             PARTS.filter(function (x) { return r.parts[x[0]]; }).map(function (x) {
               const v = r.parts[x[0]];
               return '<li>' + x[1] + ': đúng trọn <strong>' + v.ok + '/' + v.n + '</strong> câu</li>';
-            }).join('') + '</ul></div>' +
-          '<div class="lt-result-actions"><button type="button" class="mst-util-btn is-primary" data-lt="setup">Làm đề khác</button>' +
+            }).join('') + '</ul>' + (r.questions.every(canGrade) ? '' : '<p class="mst-muted">Điểm chỉ tính các câu máy chấm được.</p>') + '</div>' +
+          '<div class="lt-result-actions"><button type="button" class="mst-util-btn is-primary" data-lt="' + (r.paperId ? 'papers' : 'setup') + '">Làm đề khác</button>' +
             '<button type="button" class="mst-util-btn" data-lt="practice">Về luyện tập</button></div>' +
-          jumpHtml(p.items, function (q) { return gradeOne(q, r.answers[q.id]).ok ? 'is-ok' : 'is-bad'; }) +
+          jumpHtml(p.items, function (q) { return !canGrade(q) ? '' : gradeOne(q, r.answers[q.id]).ok ? 'is-ok' : 'is-bad'; }) +
         '</section>' + p.html;
       finishCards(p.items, 'result');
     }
@@ -664,6 +816,7 @@
       syncMenu();
       if (st.view === 'exam' && st.exam) renderExam();
       else if (st.view === 'result' && st.result) renderResult();
+      else if (st.view === 'papers') renderPapers();
       else if (st.view === 'setup' && !st.loading && !st.error) renderSetup();
       else { if (st.view !== 'setup') st.view = 'practice'; renderPractice(); }
     }
@@ -700,6 +853,7 @@
       st.sel = key;
       st.page = 1;
       st.drawer = false;
+      st.paper = null;
       if (st.view !== 'setup') st.view = 'practice';
       st.open[key] = true;
       renderMenu();
@@ -772,6 +926,15 @@
       },
       'close-all': function () { st.open = {}; renderMenu(); },
       retry: function () { if (st.menu) load(); else boot(); },
+      papers: openPapers,
+      'more-papers': function () { st.paperMax += PAPER_STEP; paintPapers(); },
+      'by-topic': function () {
+        if (!st.paper) { go('practice'); return; }
+        st.paper = null;
+        st.page = 1;
+        st.view = 'practice';
+        if (st.menu) load(); else boot();
+      },
       setup: function () { if (st.exam) go('exam'); else go('setup'); },
       practice: function () { go('practice'); },
       resume: function () { go('exam'); },
@@ -806,6 +969,18 @@
         $('[data-lt-menu-query]').value = '';
         if (st.view !== 'setup') st.view = 'practice';
         openSubject(k);
+        return;
+      }
+      if ((el = at('data-lt-paper'))) { practisePaper(el.getAttribute('data-lt-paper')); return; }
+      if ((el = at('data-lt-exam'))) { examPaper(el.getAttribute('data-lt-exam')); return; }
+      if ((el = at('data-lt-pf'))) {
+        const k = el.getAttribute('data-lt-pf'), v = el.getAttribute('data-v');
+        st.pf[k] = k === 'lop' ? Number(v) : v;
+        if (k !== 'ki') st.pf.ki = '';
+        st.paperMax = PAPER_STEP;
+        paintPapers();
+        const same = $('[data-lt-pf="' + k + '"][data-v="' + v + '"]');
+        if (same) same.focus();
         return;
       }
       if ((el = at('data-lt-type'))) { st.type = el.getAttribute('data-lt-type'); st.page = 1; render(); return; }
@@ -855,6 +1030,7 @@
 
     function onInput(ev) {
       const t = ev.target;
+      if (t.hasAttribute('data-lt-paper-query')) { st.pf.text = t.value; st.paperMax = PAPER_STEP; paintPapers(); return; }
       if (t.hasAttribute('data-lt-menu-query')) { st.menuQuery = t.value; renderMenu(); return; }
       if (t.hasAttribute('data-lt-want')) {
         st.want[t.getAttribute('data-lt-want')] = Math.min(Number(t.max), Math.max(0, Math.floor(Number(t.value)) || 0));
@@ -893,7 +1069,7 @@
     }
     if (st.menu) {
       renderMenu();
-      if (st.loading || st.error) load(); else render();
+      if (!st.paper && (st.loading || st.error)) load(); else render();
     } else {
       boot();
     }
@@ -915,7 +1091,7 @@
 
   return {
     mount: mount, buildMenu: buildMenu, findPath: findPath, matchesKey: matchesKey,
-    canGrade: canGrade, gradeOne: gradeOne, gradeExam: gradeExam, pickExam: pickExam,
+    canGrade: canGrade, gradeOne: gradeOne, gradeExam: gradeExam, pickExam: pickExam, filterPapers: filterPapers,
     forget: function () { _memory.clear(); }
   };
 }));
