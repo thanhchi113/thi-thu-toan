@@ -135,11 +135,112 @@
     return -1;
   }
 
+  // ---------- Công thức hoá học: \ce{...} viết theo gói mhchem ----------
+
+  const CE_ARROWS = [['<=>>', '\\rightleftharpoons'], ['<<=>', '\\rightleftharpoons'], ['<=>', '\\rightleftharpoons'], ['<-->', '\\rightleftarrows'], ['<->', '\\leftrightarrow'], ['->', '\\rightarrow'], ['<-', '\\leftarrow'], ['→', '\\rightarrow'], ['⇌', '\\rightleftharpoons']];
+
+  function ceToTex(src) {
+    const s = String(src).replace(/\s+/g, ' ').trim();
+    let o = '', i = 0, m;
+    // prev: ký tự đứng trước là nguyên tố/ngoặc đóng (số đi sau là chỉ số) hay không (số là hệ số)
+    let prev = false;
+    const group = function (k) { // {..} hoặc một ký tự
+      if (s[k] === '{') { const j = closeBrace(s, k); return j < 0 ? null : { v: s.slice(k + 1, j), e: j + 1 }; }
+      if (s[k] === '\\' && (m = /^\\[a-zA-Z]+/.exec(s.slice(k)))) return { v: m[0], e: k + m[0].length };
+      return s[k] == null ? null : { v: s[k], e: k + 1 };
+    };
+    const plain = function (v) { return /\\|\$/.test(v) ? v.replace(/\$/g, '') : '\\mathrm{' + v.replace(/-/g, '{-}').replace(/ /g, '\\ ') + '}'; };
+    while (i < s.length) {
+      const c = s[i];
+      const ar = CE_ARROWS.find(function (a) { return s.startsWith(a[0], i); });
+      if (ar) {
+        i += ar[0].length;
+        const lab = [];
+        while (lab.length < 2 && s[i] === '[') {
+          let d = 0, j = i;
+          for (; j < s.length; j++) { if (s[j] === '{') d++; else if (s[j] === '}') d--; else if (s[j] === ']' && d <= 0) break; }
+          lab.push(s.slice(i + 1, j)); i = j + 1;
+        }
+        const t = lab.map(function (l) { return /^\$[^$]*\$$/.test(l.trim()) ? l.trim().slice(1, -1) : ceToTex(l); });
+        const x = { '\\rightarrow': '\\xrightarrow', '\\leftarrow': '\\xleftarrow', '\\rightleftharpoons': '\\xrightleftharpoons', '\\leftrightarrow': '\\xleftrightarrow' }[ar[1]];
+        o += t.length && x ? '\\;' + x + (t[1] ? '[' + t[1] + ']' : '') + '{\\;' + t[0] + '\\;}\\;' : '\\;' + (t.length ? '\\overset{' + t[0] + '}{' + ar[1] + '}' : x ? x + '{\\quad}' : ar[1]) + '\\;';
+        prev = false;
+        continue;
+      }
+      if (c === ' ') {
+        if ((m = /^ (\^|v|↑|↓)(?= |$)/.exec(s.slice(i)))) { o += /\^|↑/.test(m[1]) ? '\\uparrow ' : '\\downarrow '; i += m[0].length; continue; }
+        o += '\\ '; prev = false; i++; continue;
+      }
+      if (c === '$') { const j = s.indexOf('$', i + 1); const e = j < 0 ? s.length : j; o += '{' + s.slice(i + 1, e) + '}'; i = e + 1; prev = true; continue; }
+      if (c === '^' || c === '_') {
+        if (c === '^' && (m = /^\^(\d*[+-])(?![\da-zA-Z])/.exec(s.slice(i)))) { o += (prev ? '' : '{}') + '^{' + m[1] + '}'; i += m[0].length; prev = true; continue; }
+        const g = group(i + 1);
+        if (!g) { i++; continue; }
+        o += (prev || /[}]$/.test(o) ? '' : '{}') + c + '{' + plain(g.v) + '}';
+        i = g.e; prev = prev || c === '_'; if (c === '^' && !prev) prev = s[i] === '_';
+        continue;
+      }
+      if (/\d/.test(c)) {
+        m = /^\d+(?:[.,]\d+)?(?:\/\d+)?/.exec(s.slice(i));
+        if (prev) { m = /^\d+/.exec(s.slice(i)); o += '_{' + m[0] + '}'; } else { const f = /^(\d+)\/(\d+)$/.exec(m[0]); o += f ? '\\tfrac{' + f[1] + '}{' + f[2] + '}' : m[0].replace(',', '{,}') + '\\,'; }
+        i += m[0].length;
+        continue;
+      }
+      if (c === '+' || c === '-') {
+        const next = s[i + 1];
+        if (prev && (next == null || /[\s)\]},;]/.test(next))) { o += '^{' + c + '}'; i++; continue; } // điện tích
+        o += c === '+' ? '{+}' : '{-}'; prev = false; i++; continue;
+      }
+      if (c === '=') { o += '{=}'; prev = false; i++; continue; }
+      if (c === '#') { o += '{\\equiv}'; prev = false; i++; continue; }
+      if (c === '*' || c === '.' || c === '·') {
+        if ((m = /^\.{3}/.exec(s.slice(i)))) { o += '{\\cdots}'; i += 3; } else { o += '{\\cdot}'; i++; }
+        prev = false; continue;
+      }
+      if (c === '\\') {
+        m = /^\\([a-zA-Z]+|.)/.exec(s.slice(i));
+        if (!m) { i++; continue; }
+        i += m[0].length;
+        if (s[i] === ' ' && s[i + 1] === '{') i++;
+        if (/^(?:ce|cee|ch)$/.test(m[1])) { const g = group(i); if (g) { o += '{' + ceToTex(g.v) + '}'; i = g.e; } prev = true; continue; }
+        if (m[1] === 'bond') { const g = group(i); if (g) { o += { '-': '{-}', '1': '{-}', '=': '{=}', '2': '{=}', '#': '{\\equiv}', '3': '{\\equiv}' }[g.v] || '{\\cdots}'; i = g.e; } prev = false; continue; }
+        if (/^(?:overset|underset|stackrel|xrightarrow|text|mathrm|mathbf|textbf|underline|overline|dfrac|frac|tfrac|textcolor)$/.test(m[1])) {
+          const n = /set$|stackrel|frac$|textcolor/.test(m[1]) ? 2 : 1;
+          o += m[0];
+          for (let k = 0; k < n; k++) { const g = group(i); if (!g) break; o += '{' + (/^(?:text|textbf|mathrm)/.test(m[1]) || (m[1] === 'textcolor' && !k) ? g.v : ceToTex(g.v)) + '}'; i = g.e; }
+          prev = true; continue;
+        }
+        o += m[0] + ' '; prev = !/^[,;:! ]$|quad|cdot|to$|rrow/.test(m[1]); continue;
+      }
+      if (c === '{') { const g = group(i); if (!g) { i++; continue; } o += '{' + ceToTex(g.v) + '}'; i = g.e; prev = true; continue; }
+      if ((m = /^\p{L}+/u.exec(s.slice(i)))) { o += '\\mathrm{' + m[0] + '}'; i += m[0].length; prev = true; continue; }
+      if (c === '}') { i++; continue; }
+      if (c === '&' || c === '%') { o += '\\' + c; i++; continue; }
+      o += c; prev = c === ')' || c === ']'; i++;
+    }
+    return o;
+  }
+
+  function replaceCe(t) {
+    let o = '', i = 0;
+    const re = /\\(?:ce|cee|ch)\s*(?=\{)/g;
+    let m;
+    while ((m = re.exec(t))) {
+      const a = m.index + m[0].length, j = closeBrace(t, a);
+      if (j < 0) break;
+      o += t.slice(i, m.index) + '{' + ceToTex(t.slice(a + 1, j)) + '}';
+      i = j + 1;
+      re.lastIndex = i;
+    }
+    return o + t.slice(i);
+  }
+
   const ENV_IN_MATH = { eqnarray: 'array}{rcl', align: 'aligned', alignat: 'aligned', flalign: 'aligned', gather: 'gathered', equation: 'gathered', multline: 'gathered', displaymath: 'gathered', math: 'gathered' };
 
   /** Sửa những chỗ LaTeX nhận mà KaTeX không nhận */
   function prepMath(tex) {
     let t = String(tex == null ? '' : tex);
+    if (/\\c(?:e|ee|h)\s*\{/.test(t)) t = replaceCe(t);
     if (t.indexOf('\\') >= 0) {
       t = t
         .replace(/\\begin\{(eqnarray|align|alignat|flalign|gather|equation|multline|displaymath|math)\*?\}(?:\{\d+\})?/g, function (_, n) { return '\\begin{' + ENV_IN_MATH[n] + '}'; })
@@ -187,7 +288,7 @@
   const DROP0 = words('allowdisplaybreaks noindent indent centering hfill hfil vfill vfil break newpage clearpage pagebreak nopagebreak linebreak nolinebreak small footnotesize scriptsize tiny normalsize large Large LARGE huge Huge bfseries itshape rmfamily sffamily ttfamily upshape mdseries normalfont displaystyle protect relax leavevmode raggedright raggedleft MYLT True hline hdashline toprule midrule bottomrule ignorespaces unskip null nobreak allowbreak bigskip medskip smallskip selectfont begingroup endgroup sloppy itemsep columnbreak strut boxEX boxTN dotEX dotlineEX maketitle tikzexternaldisable tikzexternalenable bf it rm sf tt em arraybackslash loigiaichitiet sodotuduy sc rm cal');
   const DROP1 = words('vspace hspace vskip hskip label ref eqref cite pagestyle thispagestyle color phantom vphantom hphantom needspace usepackage input arraystretch rule cline cmidrule setcounter stepcounter refstepcounter dotline dongcham dotlinefull columncolor rowcolor cellcolor index hypertarget bookmark captionsetup arrayrulecolor diembuoc Opensolutionfile Closesolutionfile tikzstyle');
   const DROP2 = words('setlength renewcommand newcommand providecommand addtocounter addtolength definecolor colorlet fontsize def newcolumntype');
-  const TAGS = { textbf: 'strong', textit: 'em', emph: 'em', textsl: 'em', underline: 'u', uline: 'u', textsuperscript: 'sup', textsubscript: 'sub', sout: 's', texttt: 'code' };
+  const TAGS = { textbf: 'strong', textit: 'em', emph: 'em', textsl: 'em', underline: 'u', uline: 'u', textsuperscript: 'sup', textsubscript: 'sub', utext: 'u', uonly: 'u', gach: 'u', sout: 's', texttt: 'code' };
   const SYMBOLS = {
     ldots: '…', dots: '…', textellipsis: '…', cdots: '⋯', lq: '‘', rq: '’', textquotedblleft: '“', textquotedblright: '”', textquoteleft: '‘', textquoteright: '’',
     quad: '\u2003', qquad: '\u2003\u2003', enspace: '\u2002', thinspace: '\u2009', textbackslash: '\\', textdegree: '°', degree: '°', celsius: '°C', textendash: '–', textemdash: '—',
@@ -195,11 +296,11 @@
     space: ' ', bullet: '•', textbullet: '•', dotfill: '……………', hrulefill: '……………', checkmark: '✓', cmark: '✓', xmark: '✗', permil: '‰', textperthousand: '‰', textpm: '±', texttimes: '×',
     OE: 'Œ', oe: 'œ', AE: 'Æ', ae: 'æ', ss: 'ß', DJ: 'Đ', dj: 'đ', i: 'i', faStar: '★', star: '⋆', faCheckCircle: '✓', circT: 'Đ', circF: 'S', textbraceleft: '{', textbraceright: '}', faCheckCircleO: '✓', LaTeX: 'LaTeX', TeX: 'TeX', textregistered: '®', texttrademark: '™'
   };
-  const LABELS = { luuy: 'Lưu ý', nhanxet: 'Nhận xét', dapso: 'Đáp số', chuy: 'Chú ý', ghichu: 'Ghi chú', phantich: 'Phân tích', tomtat: 'Tóm tắt' };
+  const LABELS = { luuy: 'Lưu ý', nhanxet: 'Nhận xét', dapso: 'Đáp số', chuy: 'Chú ý', ghichu: 'Ghi chú', phantich: 'Phân tích', tomtat: 'Tóm tắt', mucKT: 'Kiến thức', mucPT: 'Phân tích', mucDC: 'Dẫn chứng', mucTV: 'Từ vựng', mucTD: 'Tạm dịch', tamnghiadich: 'Tạm dịch' };
   // Ký hiệu toán gõ thẳng trong chữ, quên dấu $
   // Lệnh chỉ bọc ngoài: bỏ tên lệnh, giữ nội dung
-  const WRAP = words('text textrm mbox hbox fbox centerline textnormal textsf textmd textup url footnote circled textcircled leftline rightline MakeUppercase');
-  const MATH_IN_TEXT = words('alpha beta gamma delta Delta lambda mu pi sigma omega Omega varphi phi theta rho epsilon varepsilon eta times div pm mp cdot le leq ge geq leqslant geqslant ne neq approx equiv sim to rightarrow leftarrow Rightarrow Leftarrow Leftrightarrow leftrightarrow longrightarrow infty in notin subset subseteq cup cap setminus varnothing emptyset perp parallel angle widehat triangle circ sqrt dfrac frac tfrac heva hoac sin cos tan cot log ln lim int uparrow downarrow nearrow searrow vec overrightarrow overline mathrm mathbb mathbf mathcal forall exists prime star square blacksquare Box wideparen');
+  const WRAP = words('text textrm mbox hbox fbox centerline textnormal textsf textmd textup url footnote circled textcircled leftline rightline MakeUppercase hanphon hangian shortstack');
+  const MATH_IN_TEXT = words('alpha beta gamma delta Delta lambda mu pi sigma omega Omega varphi phi theta rho epsilon varepsilon eta times div pm mp cdot le leq ge geq leqslant geqslant ne neq approx equiv sim to rightarrow leftarrow Rightarrow Leftarrow Leftrightarrow leftrightarrow longrightarrow infty in notin subset subseteq cup cap setminus varnothing emptyset perp parallel angle widehat triangle circ sqrt dfrac frac tfrac heva hoac sin cos tan cot log ln lim int uparrow downarrow nearrow searrow vec overrightarrow overline mathrm mathbb mathbf mathcal forall exists prime star square blacksquare Box wideparen overset underset Omega lbrace rbrace xrightarrow');
   const COLORS = { red: '#c4242a', blue: '#2f70bb', green: '#1e7b4f', violet: '#7a3fa0', purple: '#7a3fa0', orange: '#b4590a', brown: '#7a4a21' };
   const ACCENTS = { "'": '\u0301', '`': '\u0300', '^': '\u0302', '"': '\u0308', '~': '\u0303', '.': '\u0307', '=': '\u0304' };
   // Phím máy tính cầm tay (\onek, \equalk...)
@@ -331,7 +432,7 @@
       if (name === 'itemize' || name === 'description') return '•';
       if (/roman/i.test(f) || /\bi+[.)]/.test(f)) { const r = ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x'][k] || (k + 1); return (/Roman|I/.test(f) ? String(r).toUpperCase() : r) + (/\)/.test(f) ? ')' : '.'); }
       if (/\\Alph|\bA[.)]/.test(f)) return String.fromCharCode(65 + k) + (/\)/.test(f) ? ')' : '.');
-      if (/\\alph|\ba[.)]/.test(f) || /^(?:itemchoice|enumEX|listEX|tasks|enumeratea)$/.test(name) && !/arabic|1/.test(f)) return String.fromCharCode(97 + k) + ')';
+      if (/\\alph|\ba[.)]/.test(f) || /^(?:itemchoice|sapxep|enumEX|listEX|tasks|enumeratea)$/.test(name) && !/arabic|1/.test(f)) return String.fromCharCode(97 + k) + ')';
       return (k + 1) + (/\)/.test(f) ? ')' : '.');
     };
     return (head.trim() ? conv(head, ctx, depth + 1) : '') +
@@ -355,7 +456,7 @@
       const a = readArg(body, i);
       return tableHtml(body.slice(a ? a.e : i), ctx, depth);
     }
-    if (/^(?:itemize|enumerate|enumEX|listEX|itemchoice|tasks|description|enumeratea)$/.test(n)) return listHtml(n, body, ctx, depth);
+    if (/^(?:itemize|enumerate|sapxep|enumEX|listEX|itemchoice|tasks|description|enumeratea)$/.test(n)) return listHtml(n, body, ctx, depth);
     let b = body;
     if (/^(?:multicols|minipage|wrapfigure|subfigure|spacing|adjustbox|figure|table)$/.test(n)) {
       for (let k = 0; k < 4; k++) {
@@ -495,6 +596,15 @@
       if (k === 'includegraphics') { op = readOpt(s, i); if (op) i = op.e; a = readArg(s, i); if (a) { o += ctx.tikz ? ctx.tikz() : ''; i = a.e; } continue; }
       if (Object.prototype.hasOwnProperty.call(LABELS, k)) { a = readArg(s, i); o += GAP + '<strong>' + LABELS[k] + ':</strong> ' + (a ? conv(a.v, ctx, depth + 1) : ''); if (a) i = a.e; continue; }
       if (Object.prototype.hasOwnProperty.call(TAGS, k)) { a = readArg(s, i); if (a) { o += '<' + TAGS[k] + '>' + conv(a.v, ctx, depth + 1) + '</' + TAGS[k] + '>'; i = a.e; } continue; }
+      if (k === 'ce' || k === 'cee' || k === 'ch') { a = readArg(s, i); if (a) { o += mathHtml(s.slice(at, a.e), false); i = a.e; } continue; }
+      // Tiếng Anh, Ngữ văn: chỗ trống, phiên âm, vị trí chèn câu, lời chào, chữ ký
+      if (k === 'blankline') { o += '<span class="mst-blank"></span>'; if (s.startsWith('{}', i)) i += 2; continue; }
+      if (k === 'blank') { a = readArg(s, i); o += '<span class="mst-blank">' + (a && a.v.trim() ? '(' + esc(a.v.trim()) + ')' : '') + '</span>'; if (a) i = a.e; continue; }
+      if (k === 'ipa') { a = readArg(s, i); if (a) { o += '<span class="mst-ipa">' + esc(a.v) + '</span>'; i = a.e; } continue; }
+      if (k === 'vitri') { a = readArg(s, i); if (a) { o += '<strong>[' + esc(a.v) + ']</strong>'; i = a.e; } continue; }
+      if (k === 'loi') { a = readArg(s, i); b = a && readArg(s, a.e); if (b) { o += '<u>' + conv(b.v, ctx, depth + 1) + '</u><sub>(' + esc(a.v) + ')</sub>'; i = b.e; } continue; }
+      if (k === 'loichao' || k === 'chuky' || k === 'nguon') { a = readArg(s, i); if (a) { o += '<div class="mst-' + (k === 'loichao' ? 'greet' : 'sign') + '">' + conv(a.v, ctx, depth + 1) + '</div>'; i = a.e; } continue; }
+      if (/^fa[A-Z]/.test(k)) { o += '▪ '; if (s.startsWith('{}', i)) i += 2; continue; }
       if (k === 'textsc') { a = readArg(s, i); if (a) { o += '<span class="mst-smallcaps">' + conv(a.v, ctx, depth + 1) + '</span>'; i = a.e; } continue; }
       if (k === 'textcolor' || k === 'href') {
         op = /^\s*\[/.test(s.slice(i)) && readOpt(s, i);
@@ -604,5 +714,5 @@
     return true;
   }
 
-  return { toHtml: toHtml, prepMath: prepMath, renderMath: renderMath, typeset: typeset, MACROS: MACROS };
+  return { toHtml: toHtml, prepMath: prepMath, ceToTex: ceToTex, renderMath: renderMath, typeset: typeset, MACROS: MACROS };
 }));

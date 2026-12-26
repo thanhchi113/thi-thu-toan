@@ -27,7 +27,7 @@ const all = [].concat(...await Promise.all(Object.keys(manifest.chapters).map((k
 assert.strictEqual(all.length, manifest.publishedQuestions);
 assert.strictEqual(new Set(all.map((q) => q.id)).size, all.length, 'Mã câu không trùng');
 const theoId = all.reduce((o, q) => { const k = [q.g, q.s, q.c, q.lv, q.ls, q.tp].join(); o[k] = (o[k] || 0) + 1; return o; }, {});
-assert.ok(Math.max(...Object.values(theoId)) <= 200, 'Mỗi ID tối đa 200 câu');
+Object.keys(theoId).forEach((k) => assert.ok(theoId[k] <= (k.endsWith(',_') ? 600 : 200), 'Mỗi ID tối đa 200 câu (câu mới rõ bài, chưa rõ dạng: 600): ' + k));
 const doanTruoc = new Map(all.map((q) => [q.id, P.canGrade(q)]));
 
 // 0. Chỉ tải nội dung của câu đang cần
@@ -38,23 +38,38 @@ assert.ok(all.slice(0, 10).every(Bank.isLoaded) && !Bank.isLoaded(all[all.length
 await Bank.loadBodies(all);
 assert.ok(all.every((q) => Bank.isLoaded(q) && q.q && q.sol), 'Câu nào cũng có đề và lời giải');
 all.forEach((q) => assert.strictEqual(P.canGrade(q), doanTruoc.get(q.id), 'Mục lục và nội dung cùng nói câu ' + q.id + ' chấm được hay không'));
-const coHinh = new Set(process.argv.includes('--bo-qua-hinh') ? [] : [].concat(...all.map((q) => Object.values(q.figs).map((f) => f.url))));
+const coHinh = new Set(process.argv.includes('--bo-qua-hinh') ? [] : all.flatMap((q) => Object.values(q.figs).map((f) => f.url)));
 coHinh.forEach((u) => assert.ok(fs.existsSync(path.join(goc, u)), 'Có hình ' + u));
-const menu = P.buildMenu(manifest);
-const chapters = [].concat(...menu.map((g) => [].concat(...g.groups.map((x) => x.chapters))));
 
-// 1. Mục lục: đủ 7 lớp, có bài và dạng, số đếm khớp câu hỏi thật
-assert.deepStrictEqual(menu.map((g) => g.num), [12, 11, 10, 9, 8, 7, 6]);
-const nodes = menu.slice();
-chapters.forEach((c) => { nodes.push(c); c.lessons.forEach((l) => { nodes.push(l, ...l.topics); }); });
-assert.strictEqual(new Set(nodes.map((n) => n.key)).size, nodes.length, 'Mã mục không trùng');
+// 1. Mục lục từng môn: đủ lớp, có bài và dạng, số đếm khớp câu hỏi thật, thứ tự theo bảng ID
+const dsMon = Bank.subjectsOf(manifest);
+assert.strictEqual(dsMon[0].key, 'toan');
+assert.ok(dsMon.length >= 9, 'Có đủ các môn khác');
+assert.strictEqual(dsMon.reduce((n, m) => n + m.count, 0), all.length, 'Cộng các môn bằng tổng số câu');
+assert.deepStrictEqual(P.buildMenu(manifest, 'toan').map((g) => g.num), [12, 11, 10, 9, 8, 7, 6]);
 const dem = {};
-all.forEach((q) => { const c = q.g + q.s + q.c; [q.g, c, c + '-' + q.ls, c + '-' + q.ls + '-' + q.tp].forEach((k) => { dem[k] = (dem[k] || 0) + 1; }); });
-nodes.forEach((n) => {
-  assert.strictEqual(dem[n.key], n.count, 'Số câu của mục ' + n.key);
-  assert.strictEqual(P.findPath(menu, n.key).pop(), n, 'Đường tới mục ' + n.key);
+all.forEach((q) => { const c = q.g + q.s + q.c; [q.g + q.s, c, c + '-' + q.ls, c + '-' + q.ls + '-' + q.tp].forEach((k) => { dem[k] = (dem[k] || 0) + 1; }); });
+const nodes = [];
+dsMon.forEach((m) => {
+  const menu = P.buildMenu(manifest, m.key);
+  const rieng = [];
+  menu.forEach((g) => {
+    assert.strictEqual(g.count, all.filter((q) => P.matchesKey(q, g.key)).length, 'Số câu ' + m.label + ' lớp ' + g.num);
+    assert.strictEqual(P.findPath(menu, g.key).pop(), g);
+    g.groups.forEach((x) => x.chapters.forEach((c) => { rieng.push(c); c.lessons.forEach((l) => { rieng.push(l, ...l.topics); }); }));
+  });
+  rieng.forEach((n) => {
+    assert.ok(n.label && !/^(?:Bài|Dạng) \w$/.test(n.label), 'Mục có tên: ' + n.key);
+    assert.strictEqual(dem[n.key], n.count, 'Số câu của mục ' + n.key);
+    assert.strictEqual(P.findPath(menu, n.key).pop(), n, 'Đường tới mục ' + n.key);
+  });
+  assert.strictEqual(menu.reduce((n, g) => n + g.count, 0), m.count, 'Số câu môn ' + m.label);
+  nodes.push(...rieng);
 });
+assert.strictEqual(new Set(nodes.map((n) => n.key)).size, nodes.length, 'Mã mục không trùng');
 nodes.filter((n, i) => i % 97 === 0).forEach((n) => assert.strictEqual(all.filter((q) => P.matchesKey(q, n.key)).length, n.count));
+const thu = Bank.inOrder({ 0: { o: 9 }, 1: { o: 2 }, A: { o: 10 }, 5: { o: 3 } });
+assert.deepStrictEqual(thu, ['1', '5', '0', 'A'], 'Xếp theo số thứ tự của bảng ID, không theo mã');
 
 // 2. Chấm từng câu
 const tn = { id: 't', t: 'TN', ch: [{ text: '1' }, { text: '2', ok: true }, { text: '3' }, { text: '4' }] };
@@ -118,11 +133,17 @@ const long = H('\\begin{enumerate}[a)]\\item Một\\begin{itemize}\\item hai\\en
 assert.ok(long.split('<ul').length === 3 && long.includes('a)') && long.includes('b)') && long.includes('•'), 'Danh sách lồng nhau');
 assert.ok(H('\\begin{align*}a&=b\\end{align*}').includes('data-d="1"') && H('\\begin{eqnarray*}a&=&b\\end{eqnarray*}').includes('{rcl}'));
 assert.ok(!/\\[a-zA-Z]/.test(chu('\\begin{center}\\lq\\lq a\\rq\\rq \\hfill \\vspace{1cm} \\immini{b}{c} \\onek\\equalk\\end{center} \\begin{itemchoice}\\itemch d\\end{itemchoice}')));
+// Hoá học, Tiếng Anh
+const ce = (t) => E.ceToTex(t).replace(/\\mathrm\{(\w+)\}/g, '$1');
+assert.deepStrictEqual(['H2SO4', 'SO4^2-', 'NH4+', 'CH3-CH=CH2', '2H2O'].map(ce), ['H_{2}SO_{4}', 'SO_{4}^{2-}', 'NH_{4}^{+}', 'CH_{3}{-}CH{=}CH_{2}', '2\\,H_{2}O']);
+assert.ok(H('Chất \\ce{H2O} và $\\ce{CO2}$').split('mst-math').length === 3);
+assert.ok(H('She \\blank{12} home').includes('(12)') && H('a \\blankline b').includes('mst-blank'));
+assert.ok(MR.renderQuestionCardHtml(Object.assign({}, tn, { q: 'x', p: 'Bài đọc' }), {}).includes('mst-passage'));
 let dongHo = 0;
 all.forEach((q, i) => {
   if (i % 11) return;
   dongHo++;
-  const m = /\\[a-zA-Z]{3,}/.exec([q.q, q.sol].concat(q.ch.map((c) => c.text)).map(chu).join(' '));
+  const m = /\\[a-zA-Z]{3,}/.exec([q.q, q.sol, q.p || ''].concat(q.ch.map((c) => c.text)).map(chu).join(' '));
   assert.ok(!m, 'Lộ mã lệnh ' + (m && m[0]) + ' ở câu ' + q.id);
 });
 

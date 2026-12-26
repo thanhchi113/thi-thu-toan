@@ -37,20 +37,22 @@
 
   // ---------- Mục lục ----------
 
-  /** manifest.tree → [{key, label, count, groups: [{label, chapters: [{key, label, count, lessons: [{key, label, count, topics}]}]}]}] */
-  function buildMenu(manifest) {
-    const tree = (manifest && manifest.tree) || {};
-    // Theo số thứ tự (2 trước 10); mục chưa có tên ("Bài 6", "Tổng hợp"...) xếp sau cùng
-    const rank = function (k, n) { return (/^(?:Chương|Bài|Dạng) \w+$|^Tổng hợp$/.test(n.label || '') ? 1000 : 0) + (/^\d+$/.test(k) ? Number(k) : k.length < 2 ? 100 + k.charCodeAt(0) : 0); };
-    const kids = function (o) { return Object.keys(o || {}).sort(function (a, b) { return rank(a, o[a]) - rank(b, o[b]) || (a < b ? -1 : 1); }); };
-    return GRADES.filter(function (g) { return tree[g[0]]; }).map(function (g) {
-      const node = tree[g[0]];
+  function bank() { return root.ChiBankView || require('./chibank_view.js'); }
+
+  /** Mục lục của một môn → [{key, label, count, groups: [{label, chapters: [{key, label, count, lessons: [{key, label, count, topics}]}]}]}] */
+  function buildMenu(manifest, monKey) {
+    const kids = bank().inOrder;
+    const list = bank().subjectsOf(manifest);
+    const mon = list.find(function (m) { return m.key === monKey; }) || list[0];
+    return GRADES.filter(function (g) { return mon.tree[g[0]]; }).map(function (g) {
+      const node = mon.tree[g[0]];
       return {
-        key: g[0], num: g[1], label: 'Lớp ' + g[1], count: node.count || 0,
+        // Toán: "2". Môn khác kèm chữ cái của môn: "2L"
+        key: mon.key === 'toan' ? g[0] : g[0] + kids(node.subjects)[0], num: g[1], label: 'Lớp ' + g[1], count: node.count || 0,
         groups: kids(node.subjects).map(function (s) {
           const sub = node.subjects[s];
           return {
-            label: sub.label || s,
+            label: sub.label || '',
             chapters: kids(sub.chapters).map(function (ck) {
               const ch = sub.chapters[ck];
               return {
@@ -75,11 +77,11 @@
 
   /** Đường đi tới một mục: [lớp, chương, bài, dạng] (phần nào không có thì dừng) */
   function findPath(menu, key) {
-    const g = menu.find(function (x) { return x.key === String(key || '').charAt(0); });
+    const part = String(key || '').split('-');
+    const g = menu.find(function (x) { return part[0] !== '' && part[0].slice(0, x.key.length) === x.key; });
     if (!g) return [];
     const path = [g];
-    const part = String(key).split('-');
-    if (part[0].length < 2) return path;
+    if (part[0].length < 3) return path;
     let ch = null;
     g.groups.forEach(function (gr) { gr.chapters.forEach(function (c) { if (c.key === part[0]) ch = c; }); });
     if (!ch) return path;
@@ -95,7 +97,8 @@
   function matchesKey(q, key) {
     const part = String(key).split('-');
     const ck = String(q.g) + String(q.s || '') + String(q.c || '');
-    if (part[0].length < 2) return String(q.g) === part[0];
+    if (part[0].length === 1) return ck[0] === part[0] && /[DHCGKTX]/.test(ck[1]); // cả lớp của môn Toán
+    if (part[0].length < 3) return ck.slice(0, part[0].length) === part[0];
     return ck === part[0] && (part[1] == null || String(q.ls) === part[1]) && (part[2] == null || String(q.tp) === part[2]);
   }
 
@@ -227,7 +230,7 @@
     if (first) {
       _memory.set(userKey, {
         menu: null, manifest: null, bodyError: false, starting: false, error: '', loading: true,
-        sel: '', open: {}, menuHidden: false, drawer: false, menuQuery: '',
+        mon: 'toan', sel: '', open: {}, menuHidden: false, drawer: false, menuQuery: '',
         type: 'ALL', levels: {}, status: 'ALL', cols: 1, page: 1,
         view: 'practice', questions: [], answers: {}, checked: {}, shown: {},
         want: Object.assign({}, PRESETS[0].n), minutes: PRESETS[0].phut,
@@ -246,6 +249,7 @@
             '<span class="mst-sidebar-title"><i class="fa-solid fa-list-ul"></i> Mục lục</span>' +
             '<button type="button" class="mst-util-btn" data-lt="menu" title="Ẩn mục lục"><i class="fa-solid fa-angles-left"></i> Ẩn</button>' +
           '</div>' +
+          '<div class="lt-subjects" role="group" aria-label="Môn học" data-lt-subjects></div>' +
           '<div class="mst-tree-search"><i class="fa-solid fa-magnifying-glass"></i>' +
             '<input type="search" data-lt-menu-query aria-label="Tìm chương, bài, dạng" placeholder="Tìm chương, bài, dạng..." /></div>' +
           '<div class="lt-menu-tools">' +
@@ -287,6 +291,10 @@
 
     function renderMenu() {
       if (!st.menu) { treeEl.innerHTML = ''; return; }
+      const mons = Bank.subjectsOf(st.manifest);
+      $('[data-lt-subjects]').innerHTML = mons.length < 2 ? '' : mons.map(function (m) {
+        return '<button type="button" class="mst-chip-btn' + (m.key === st.mon ? ' is-active' : '') + '" aria-pressed="' + (m.key === st.mon) + '" title="' + m.count + ' câu" data-lt-mon="' + esc(m.key) + '">' + esc(m.label.replace(/ – .*$| và phân tích số liệu$/, '')) + '</button>';
+      }).join('');
       const phrase = fold(st.menuQuery).trim().replace(/\s+/g, ' ');
       const hit = function (n) { return fold(n.label).indexOf(phrase) >= 0; };
       const search = phrase !== '';
@@ -307,14 +315,15 @@
               return list(ls.topics, 3, function () { return ''; }, search && lHit);
             }, search && cHit);
           }, search && gHit);
-          return inner && '<div class="lt-group">' + esc(gr.label) + '</div>' + inner;
+          return inner && (gr.label ? '<div class="lt-group">' + esc(gr.label) + '</div>' : '') + inner;
         }).join('');
       }, false);
       treeEl.innerHTML = html || '<p class="mst-muted">Không có mục nào khớp.</p>';
     }
 
     function scopeLabel() {
-      return findPath(st.menu || [], st.sel).map(function (n) { return n.label; }).join(' › ');
+      const m = Bank.subjectsOf(st.manifest).find(function (x) { return x.key === st.mon; });
+      return (m ? [m] : []).concat(findPath(st.menu || [], st.sel)).map(function (n) { return n.label; }).join(' › ');
     }
 
     function topicLabel(q) {
@@ -697,6 +706,23 @@
       load();
     }
 
+    /** Mở một môn: chọn sẵn chương đầu của lớp đang học (hoặc lớp gần nhất có câu) */
+    function openSubject(mon) {
+      const cur = findPath(st.menu || [], st.sel)[0];
+      const want = cur ? cur.num : Number(o.grade);
+      st.mon = mon;
+      st.menu = buildMenu(st.manifest, mon);
+      const g = st.menu.find(function (x) { return x.num === want; }) || st.menu[0];
+      if (!g) throw new Error('trống');
+      const ch = g.groups[0] && g.groups[0].chapters[0];
+      st.open[g.key] = true;
+      st.sel = ch ? ch.key : g.key;
+      st.open[st.sel] = true;
+      st.page = 1;
+      renderMenu();
+      return load();
+    }
+
     async function boot() {
       st.loading = true;
       st.error = '';
@@ -704,16 +730,8 @@
       try {
         const manifest = await Bank.fetchManifest(manifestUrl);
         if (!alive) return;
-        st.menu = buildMenu(manifest);
         st.manifest = manifest;
-        const g = st.menu.find(function (x) { return x.num === Number(o.grade); }) || st.menu[0];
-        if (!g) throw new Error('trống');
-        const ch = g.groups[0] && g.groups[0].chapters[0];
-        st.open[g.key] = true;
-        st.sel = ch ? ch.key : g.key;
-        st.open[st.sel] = true;
-        renderMenu();
-        await load();
+        await openSubject(st.mon);
       } catch (_) {
         if (!alive) return;
         st.loading = false;
@@ -779,6 +797,15 @@
         const k = el.getAttribute('data-lt-pick');
         // Bấm lại đúng mục đang chọn thì mở / thu gọn nó
         if (k === st.sel && !st.error) { st.open[k] = !st.open[k]; renderMenu(); } else pick(k);
+        return;
+      }
+      if ((el = at('data-lt-mon'))) {
+        const k = el.getAttribute('data-lt-mon');
+        if (k === st.mon) return;
+        st.menuQuery = '';
+        $('[data-lt-menu-query]').value = '';
+        if (st.view !== 'setup') st.view = 'practice';
+        openSubject(k);
         return;
       }
       if ((el = at('data-lt-type'))) { st.type = el.getAttribute('data-lt-type'); st.page = 1; render(); return; }

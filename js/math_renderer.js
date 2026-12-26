@@ -116,11 +116,8 @@
           '<div class="mst-lightbox-caption"></div>' +
         '</div>';
       document.body.appendChild(overlay);
-      overlay.addEventListener('click', function (ev) {
-        if (ev.target.closest('[data-mst-lightbox-close]')) {
-          overlay.classList.remove('is-open');
-        }
-      });
+      // Bấm chỗ nào cũng đóng: nút X, nền tối, hay chính hình
+      overlay.addEventListener('click', function () { overlay.classList.remove('is-open'); });
       document.addEventListener('keydown', function (ev) {
         if (ev.key === 'Escape' && overlay.classList.contains('is-open')) {
           overlay.classList.remove('is-open');
@@ -236,7 +233,10 @@
       '</div>';
 
     // Body: Stem
-    const stemHtml = '<div class="mst-qcard-stem">' + preprocessLatexToHtml(q.q || '', figs, renderOpts) + '</div>';
+    const passageHtml = q.p
+      ? '<details class="mst-passage" open><summary>Bài đọc, dữ kiện chung</summary><div class="mst-passage-body" tabindex="0">' + preprocessLatexToHtml(q.p, figs, renderOpts) + '</div></details>'
+      : '';
+    const stemHtml = passageHtml + '<div class="mst-qcard-stem">' + preprocessLatexToHtml(q.q || '', figs, renderOpts) + '</div>';
 
     // Body: Choices / Statements / Short Answer
     let choicesHtml = '';

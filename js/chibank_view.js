@@ -15,13 +15,13 @@
   const PAGE_SIZE = 24;
 
   const GRADE_META = {
-    '2': { code: '2', num: 12, label: 'Toán 12', band: 'THPT' },
-    '1': { code: '1', num: 11, label: 'Toán 11', band: 'THPT' },
-    '0': { code: '0', num: 10, label: 'Toán 10', band: 'THPT' },
-    '9': { code: '9', num: 9, label: 'Toán 9', band: 'THCS' },
-    '8': { code: '8', num: 8, label: 'Toán 8', band: 'THCS' },
-    '7': { code: '7', num: 7, label: 'Toán 7', band: 'THCS' },
-    '6': { code: '6', num: 6, label: 'Toán 6', band: 'THCS' }
+    '2': { code: '2', num: 12, label: 'Lớp 12', band: 'THPT' },
+    '1': { code: '1', num: 11, label: 'Lớp 11', band: 'THPT' },
+    '0': { code: '0', num: 10, label: 'Lớp 10', band: 'THPT' },
+    '9': { code: '9', num: 9, label: 'Lớp 9', band: 'THCS' },
+    '8': { code: '8', num: 8, label: 'Lớp 8', band: 'THCS' },
+    '7': { code: '7', num: 7, label: 'Lớp 7', band: 'THCS' },
+    '6': { code: '6', num: 6, label: 'Lớp 6', band: 'THCS' }
   };
 
   const NUM_TO_GRADE_CODE = { 12: '2', 11: '1', 10: '0', 9: '9', 8: '8', 7: '7', 6: '6' };
@@ -103,7 +103,7 @@
       const job = fetchJson(url).then(function (rows) {
         return rows.map(function (r, n) {
           const q = {
-            id: 'cb_' + r[0], id6: key + r[3] + r[1] + (r[2] === '0' ? '' : '-' + r[2]),
+            id: 'cb_' + r[0], id6: key + r[3] + r[1] + (r[2] === '_' ? '' : '-' + r[2]),
             g: key[0], s: key[1], c: key[2], ls: r[1], tp: r[2], lv: r[3], t: r[4], gr: r[5], hasTikz: Boolean(r[6])
           };
           Object.defineProperty(q, '_at', { value: { base: baseDir, ver: manifest.ver, file: 'q/' + key + '/' + Math.floor(n / manifest.block) + '.json' } });
@@ -114,6 +114,18 @@
       _fileCache.set(memo, job);
     }
     return _fileCache.get(memo);
+  }
+
+  /** Các môn có trong kho: [{key, label, count, tree}]. Toán đứng đầu và dùng manifest.tree. */
+  function subjectsOf(manifest) {
+    const tree = (manifest && manifest.tree) || {};
+    const list = manifest && Array.isArray(manifest.mon) && manifest.mon.length ? manifest.mon : [{ key: 'toan', label: 'Toán', count: (manifest && manifest.publishedQuestions) || 0 }];
+    return list.map(function (m) { return { key: m.key, label: m.label, count: m.count, tree: m.tree || tree }; });
+  }
+
+  /** Xếp theo số thứ tự o trong bảng ID của ngân hàng */
+  function inOrder(nodes) {
+    return Object.keys(nodes || {}).sort(function (a, b) { return (nodes[a].o || 0) - (nodes[b].o || 0) || (a < b ? -1 : 1); });
   }
 
   function isLoaded(q) { return typeof q.q === 'string'; }
@@ -146,6 +158,7 @@
           q.ch = (b.ch || []).map(function (text, i) { return { text: text, ok: b.ok[i] === '1' }; });
           q.sa = b.sa || '';
           q.sol = b.sol || '';
+          if (b.p) q.p = b.p;
           q.figs = figs;
           q.q = b.q;
         });
@@ -188,6 +201,7 @@
       const q = Object.assign({}, q0, { q: link(q0.q), sol: link(q0.sol), ch: (q0.ch || []).map(function (c) { return Object.assign({}, c, { text: link(c.text) }); }) });
       const idTag = q.id6 ? '%[' + q.id6 + ']' : '';
       lines.push('\\begin{ex}' + idTag);
+      if (q.p) lines.push('\\textit{' + (/[\u00c0-\u1ef9]/.test(q.p) ? 'Đọc đoạn sau và trả lời:' : 'Read the following text:') + '}\\\\', link(q.p).trim(), '');
       lines.push((q.q || '').trim());
       if (q.t === 'TN' && Array.isArray(q.ch) && q.ch.length > 0) {
         lines.push('\\choice');
@@ -320,6 +334,7 @@
       loadingShard: false,
       error: '',
       manifest: null,
+      mon: 'toan',
       band: 'THPT',
       gradeCode: '2',
       selectedChapterKey: 'ALL', // e.g. '2D1' or 'ALL'
@@ -343,24 +358,26 @@
       texPreviewQuestions: []
     };
 
+    function subject() {
+      const l = subjectsOf(state.manifest);
+      return l.find(function (m) { return m.key === state.mon; }) || l[0];
+    }
+
     function getGradeCount(gradeCode) {
-      const g = state.manifest && state.manifest.tree[gradeCode];
+      const g = subject().tree[gradeCode];
       return g ? g.count : 0;
     }
 
     function buildChaptersForGrade(gradeCode) {
-      const g = state.manifest && state.manifest.tree[gradeCode];
+      const g = subject().tree[gradeCode];
       const out = [];
-      Object.keys((g && g.subjects) || {}).sort().forEach(function (s) {
+      inOrder(g && g.subjects).forEach(function (s) {
         const chapters = g.subjects[s].chapters;
-        Object.keys(chapters).sort().forEach(function (key) {
+        inOrder(chapters).forEach(function (key) {
           const ch = chapters[key];
           out.push({
             key: key, label: ch.label, count: ch.count,
-            lessons: Object.keys(ch.lessons).sort(function (a, b) {
-              const un = function (k) { return /^Bài \w$/.test(ch.lessons[k].label) ? 1 : 0; }; // bài chưa có tên xếp sau
-              return un(a) - un(b) || (a < b ? -1 : 1);
-            }).map(function (lk) { return { key: lk, label: ch.lessons[lk].label, count: ch.lessons[lk].count }; })
+            lessons: inOrder(ch.lessons).map(function (lk) { return { key: lk, label: ch.lessons[lk].label, count: ch.lessons[lk].count }; })
           });
         });
       });
@@ -436,7 +453,7 @@
         if (state.tikzFilter === 'YES' && !q.hasTikz) return false;
         if (state.tikzFilter === 'NO' && q.hasTikz) return false;
         if (query && !skipText) {
-          const hay = ((q.q || '') + ' ' + (q.id6 || '') + ' ' + (q.id || '') + ' ' + (q.sol || '')).toLowerCase();
+          const hay = ((q.q || '') + ' ' + (q.id6 || '') + ' ' + (q.id || '') + ' ' + (q.p || '') + ' ' + (q.sol || '')).toLowerCase();
           if (hay.indexOf(query) === -1) return false;
         }
         return true;
@@ -453,7 +470,9 @@
     }
 
     function renderSidebarHtml() {
-      const bandGrades = state.band === 'THPT' ? ['2', '1', '0'] : ['9', '8', '7', '6'];
+      const has = function (gc) { return getGradeCount(gc) > 0; };
+      const bandGrades = (state.band === 'THPT' ? ['2', '1', '0'] : ['9', '8', '7', '6']).filter(has);
+      const hasThcs = ['9', '8', '7', '6'].some(has);
       const chapters = buildChaptersForGrade(state.gradeCode);
       const tq = state.treeSearch.trim().toLowerCase();
       const visibleChapters = tq
@@ -471,7 +490,7 @@
             '<div class="mst-sidebar-brand">' +
               '<i class="fa-solid fa-database"></i>' +
               '<div>' +
-                '<div class="mst-sidebar-title">Chi-Bank Toán</div>' +
+                '<div class="mst-sidebar-title">Chi-Bank</div>' +
                 '<div class="mst-sidebar-sub">' + totalPublished.toLocaleString('vi-VN') + ' câu</div>' +
               '</div>' +
             '</div>' +
@@ -480,7 +499,11 @@
             '</button>' +
           '</div>' +
 
-          '<div class="mst-band-tabs" role="tablist">' +
+          '<label class="mst-subject-pick"><span>Môn học</span><select data-cb-mon="1">' + subjectsOf(state.manifest).map(function (m) {
+            return '<option value="' + esc(m.key) + '"' + (m.key === state.mon ? ' selected' : '') + '>' + esc(m.label) + ' (' + m.count.toLocaleString('vi-VN') + ')</option>';
+          }).join('') + '</select></label>' +
+
+          '<div class="mst-band-tabs' + (hasThcs ? '' : ' mst-hidden') + '" role="tablist">' +
             '<button type="button" class="mst-band-btn' + (state.band === 'THPT' ? ' is-active' : '') + '" data-cb-band="THPT">THPT 10–12</button>' +
             '<button type="button" class="mst-band-btn' + (state.band === 'THCS' ? ' is-active' : '') + '" data-cb-band="THCS">THCS 6–9</button>' +
           '</div>' +
@@ -505,7 +528,7 @@
 
           '<nav class="mst-tree-list" aria-label="Mục lục chương trình">' +
             '<button type="button" class="mst-tree-node' + (state.selectedChapterKey === 'ALL' && !state.texPreviewMode ? ' is-active' : '') + '" data-cb-chapter="ALL">' +
-              '<span class="mst-tree-label"><i class="fa-solid fa-layer-group"></i> Tất cả ' + GRADE_META[state.gradeCode].label + '</span>' +
+              '<span class="mst-tree-label"><i class="fa-solid fa-layer-group"></i> Tất cả ' + esc(subject().label) + ' ' + GRADE_META[state.gradeCode].num + '</span>' +
               '<span class="mst-tree-count">' + getGradeCount(state.gradeCode) + '</span>' +
             '</button>' +
             visibleChapters.map(function (ch) {
@@ -922,15 +945,15 @@
       if (t.closest('[data-cb-basket-export-tex]')) {
         const gradeNum = GRADE_META[state.gradeCode] ? GRADE_META[state.gradeCode].num : 12;
         const tex = exportQuestionsToTex(Array.from(state.basket.values()), {
-          title: 'Đề Toán ' + gradeNum + ' từ Chi-Bank (' + state.basket.size + ' câu)'
+          title: 'Đề ' + subject().label + ' ' + gradeNum + ' từ Chi-Bank (' + state.basket.size + ' câu)'
         });
-        triggerDownloadText('chibank_toan' + gradeNum + '_' + state.basket.size + 'cau.tex', tex);
+        triggerDownloadText('chibank_' + subject().key + gradeNum + '_' + state.basket.size + 'cau.tex', tex);
         return;
       }
       if (t.closest('[data-cb-basket-publish]') && typeof o.onPublishExam === 'function') {
         const gradeNum = GRADE_META[state.gradeCode] ? GRADE_META[state.gradeCode].num : 12;
         const assembled = assembleExamPayload(Array.from(state.basket.values()), {
-          title: 'Đề Toán ' + gradeNum + ' (Chi-Bank · ' + state.basket.size + ' câu)',
+          title: 'Đề ' + subject().label + ' ' + gradeNum + ' (Chi-Bank · ' + state.basket.size + ' câu)',
           grade: gradeNum
         });
         o.onPublishExam(assembled);
@@ -986,6 +1009,18 @@
     }
 
     function handleChange(ev) {
+      const monSel = ev.target.closest('[data-cb-mon]');
+      if (monSel) {
+        state.mon = monSel.value;
+        const has = ['2', '1', '0', '9', '8', '7', '6'].filter(function (g) { return getGradeCount(g) > 0; });
+        if (has.indexOf(state.gradeCode) < 0) state.gradeCode = has[0] || '2';
+        state.band = GRADE_META[state.gradeCode].band;
+        state.selectedChapterKey = 'ALL';
+        state.selectedLessonKey = '';
+        state.texPreviewMode = false;
+        loadCurrentSelectionQuestions();
+        return;
+      }
       const fileInp = ev.target.closest('[data-cb-tex-upload]');
       if (!fileInp || !fileInp.files || !fileInp.files[0]) return;
       const file = fileInp.files[0];
@@ -1083,6 +1118,8 @@
     loadChapter: loadChapter,
     loadBodies: loadBodies,
     isLoaded: isLoaded,
+    subjectsOf: subjectsOf,
+    inOrder: inOrder,
     exportQuestionsToTex: exportQuestionsToTex,
     assembleExamPayload: assembleExamPayload
   };
