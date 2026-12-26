@@ -97,14 +97,14 @@
 
   /** Danh sách câu của một chương, chưa có nội dung. Cùng một chương luôn trả cùng một mảng. */
   function loadChapter(baseDir, manifest, key) {
-    const url = baseDir + '/i/' + key + '.json?v=' + manifest.ver;
+    const url = baseDir + '/i/' + key + '.json?v=' + (manifest.iv || manifest.ver);
     const memo = 'stubs:' + url;
     if (!_fileCache.has(memo)) {
       const job = fetchJson(url).then(function (rows) {
         return rows.map(function (r, n) {
           const q = {
             id: 'cb_' + r[0], id6: key + r[3] + r[1] + (r[2] === '_' ? '' : '-' + r[2]),
-            g: key[0], s: key[1], c: key[2], ls: r[1], tp: r[2], lv: r[3], t: r[4], gr: r[5], hasTikz: Boolean(r[6])
+            g: key[0], s: key[1], c: key[2], ls: r[1], tp: r[2], lv: r[3], t: r[4], gr: r[5], hasTikz: Boolean(r[6]), y: r[7] || 0
           };
           Object.defineProperty(q, '_at', { value: { base: baseDir, ver: manifest.ver, file: 'q/' + key + '/' + Math.floor(n / manifest.block) + '.json' } });
           return q;

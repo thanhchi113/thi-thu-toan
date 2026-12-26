@@ -183,6 +183,22 @@ for (const p of papers) {
 const loc = (f) => P.filterPapers(papers, f).length;
 assert.strictEqual(['GK1', 'CK1', 'GK2', 'CK2'].reduce((n, ki) => n + loc({ mon: 'toan', lop: 12, ki }), 0), loc({ mon: 'toan', lop: 12 }));
 assert.ok(loc({ mon: 'toan', text: 'ha noi cuoi' }) > 0 && loc({ text: 'khong co truong nay' }) === 0, 'Tìm không cần dấu');
+// Năm học, sắp xếp
+const nam = Array.from(new Set(papers.map((p) => p.nam || '-')));
+assert.strictEqual(nam.reduce((n, y) => n + loc({ nam: y }), 0), papers.length, 'Mỗi đề thuộc đúng một nhóm năm');
+const moi = P.sortPapers(papers, 'moi'), cu = P.sortPapers(papers, 'cu');
+const coNam = (l) => l.filter((p) => p.nam).map((p) => p.nam);
+assert.ok(moi.length === papers.length && moi[0].nam > cu[0].nam);
+assert.deepStrictEqual(coNam(moi), coNam(papers).sort().reverse());
+assert.deepStrictEqual(coNam(cu), coNam(papers).sort());
+[moi, cu].forEach((l) => assert.ok(l.slice(coNam(l).length).every((p) => !p.nam), 'Đề không rõ năm đứng sau'));
+assert.notStrictEqual(String(P.sortPapers(papers, 'chua', { [moi[0].id]: 5 })[0].id), String(moi[0].id));
+assert.strictEqual(P.cohort('2026-2027', 12), 'khóa 2K9');
+assert.ok(all.every((q) => q.y === 0 || (q.y >= 10 && q.y <= 40)) && all.filter((q) => q.y).length > 10000, 'Câu hỏi có năm học');
+const xep = P.sortQuestions(all.slice(0, 5000), 'moi').map((q) => q.y);
+assert.ok(xep.every((y, i) => !i || xep[i - 1] >= y), 'Câu năm mới đứng trước, câu không rõ năm đứng sau');
+const kho = P.sortQuestions(all.slice(0, 5000), 'de').map((q) => 'NHVC'.indexOf(q.lv));
+assert.ok(kho.every((v, i) => !i || kho[i - 1] <= v));
 console.log('[OK] Đề giữa kì, cuối kì: ' + papers.length + ' đề, ' + cauDe + ' lượt câu');
 
 console.log('[OK] Luyện tập: ' + nodes.length + ' mục, ' + all.length + ' câu, chấm được ' + JSON.stringify(count(can)) + ', ' + coHinh.size + ' hình, đọc thử ' + dongHo + ' câu');

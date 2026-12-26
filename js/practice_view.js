@@ -10,7 +10,6 @@
 }(typeof globalThis !== 'undefined' ? globalThis : this, function (root) {
   'use strict';
 
-  const PAGE_SIZE = 10;
   const GRADES = [['2', 12], ['1', 11], ['0', 10], ['9', 9], ['8', 8], ['7', 7], ['6', 6]];
   const TYPES = [['ALL', 'Tất cả'], ['TN', 'Trắc nghiệm'], ['DS', 'Đúng sai'], ['TLN', 'Trả lời ngắn'], ['TL', 'Tự luận']];
   const LEVELS = [['N', 'NB', 'Nhận biết'], ['H', 'TH', 'Thông hiểu'], ['V', 'VD', 'Vận dụng'], ['C', 'VDC', 'Vận dụng cao']];
@@ -19,6 +18,9 @@
   const EXAM_PARTS = PARTS.concat([['TL', 'Tự luận (làm ra giấy, xem lời giải sau khi nộp)']]);
   const TERMS = [['GK1', 'Giữa kì 1'], ['CK1', 'Cuối kì 1'], ['GK2', 'Giữa kì 2'], ['CK2', 'Cuối kì 2']];
   const PAPER_STEP = 24;
+  const PAPER_SORTS = [['moi', 'Năm mới nhất'], ['cu', 'Năm cũ nhất'], ['chua', 'Chưa làm trước'], ['nhieu', 'Nhiều câu nhất'], ['ten', 'Tên A → Z']];
+  const SORTS = [['bai', 'Theo bài học'], ['moi', 'Năm mới nhất'], ['cu', 'Năm cũ nhất'], ['de', 'Dễ đến khó'], ['kho', 'Khó đến dễ']];
+  const SIZES = [10, 20, 50];
   const PRESETS = [
     { ten: 'Đề nhanh', n: { TN: 6, DS: 1, TLN: 3 }, phut: 15 },
     { ten: 'Đề vừa', n: { TN: 8, DS: 2, TLN: 4 }, phut: 45 },
@@ -168,14 +170,57 @@
     return { score: max ? Math.round(got / max * 1000) / 100 : 0, parts: parts };
   }
 
-  /** Lọc danh sách đề. f: {mon, lop, ki, text}; mục nào để trống thì không lọc. Tìm không cần dấu, đủ mọi từ. */
+  /** Lọc danh sách đề. f: {mon, lop, ki, nam, text}; nam là '2026-2027', hoặc '-' cho đề không gắn với năm nào; mục nào để trống thì không lọc. Tìm không cần dấu, đủ mọi từ. */
   function filterPapers(papers, f) {
     const words = fold(f.text).split(/\s+/).filter(Boolean);
     return papers.filter(function (p) {
       const name = words.length ? fold(p.ten + ' ' + p.nam) : '';
-      return (!f.mon || p.mon === f.mon) && (!f.lop || p.lop === f.lop) && (!f.ki || p.ki === f.ki) &&
+      return (!f.mon || p.mon === f.mon) && (!f.lop || p.lop === f.lop) && (!f.ki || p.ki === f.ki) && (!f.nam || (p.nam || '-') === f.nam) &&
         words.every(function (w) { return name.indexOf(w) >= 0; });
     });
+  }
+
+  /** Xếp đề. Cùng năm thì theo kì thi; đề không rõ năm luôn đứng sau. best: điểm đã làm theo mã đề */
+  function sortPapers(papers, how, best) {
+    const term = function (p) { return TERMS.findIndex(function (t) { return t[0] === p.ki; }); };
+    const byYear = function (a, b, sign) {
+      if (!a.nam || !b.nam) return a.nam ? -1 : b.nam ? 1 : (isComposed(a) - isComposed(b));
+      return a.nam === b.nam ? 0 : (a.nam < b.nam ? 1 : -1) * sign;
+    };
+    const total = function (p) { return p.n.reduce(function (x, y) { return x + y; }, 0); };
+    const names = new Intl.Collator('vi', { numeric: true });
+    const done = best || {};
+    return papers.slice().sort(function (a, b) {
+      let d = 0;
+      if (how === 'ten') return names.compare(a.ten, b.ten);
+      if (how === 'nhieu') d = total(b) - total(a);
+      if (how === 'chua') d = (done[a.id] != null) - (done[b.id] != null);
+      return d || byYear(a, b, how === 'cu' ? -1 : 1) || term(a) - term(b);
+    });
+  }
+
+  /** Đề luyện tập soạn từ ngân hàng, không phải đề của một năm học */
+  function isComposed(p) { return String(p.id).slice(0, 2) === 's-'; }
+
+  /** Xếp câu hỏi; câu ngang nhau giữ nguyên thứ tự bài học, câu không rõ năm đứng sau */
+  function sortQuestions(list, how) {
+    if (how === 'bai') return list;
+    const level = function (q) { return 'NHVC'.indexOf(q.lv); };
+    return list.slice().sort(function (a, b) {
+      if (how === 'de') return level(a) - level(b);
+      if (how === 'kho') return level(b) - level(a);
+      if (!a.y || !b.y) return (b.y ? 1 : 0) - (a.y ? 1 : 0);
+      return how === 'cu' ? a.y - b.y : b.y - a.y;
+    });
+  }
+
+  /** 26 → '2026–2027' */
+  function yearText(y) { return '20' + y + '–20' + (y + 1); }
+
+  /** Khóa học sinh theo năm sinh: năm học 2026-2027, lớp 12 → 'khóa 2K9' */
+  function cohort(nam, lop) {
+    const birth = Number(String(nam).slice(0, 4)) - lop - 5;
+    return birth >= 2000 ? 'khóa 2K' + (birth - 2000) : 'khóa ' + birth;
   }
 
   function shuffle(arr, rnd) {
@@ -245,15 +290,17 @@
       _memory.set(userKey, {
         menu: null, manifest: null, bodyError: false, starting: false, error: '', loading: true,
         mon: 'toan', sel: '', open: {}, menuHidden: false, drawer: false, menuQuery: '',
-        type: 'ALL', levels: {}, status: 'ALL', cols: 1, page: 1,
+        type: 'ALL', levels: {}, status: 'ALL', cols: 1, page: 1, year: '',
         view: 'practice', questions: [], answers: {}, checked: {}, shown: {},
         want: Object.assign({}, PRESETS[0].n), minutes: PRESETS[0].phut,
         exam: null, result: null, askSubmit: false,
-        papers: null, papersError: false, paper: null, paperBusy: '', pf: { mon: 'toan', lop: Number(o.grade) || 12, ki: '', text: '' }, paperMax: PAPER_STEP
+        papers: null, papersError: false, paper: null, paperBusy: '', pf: { mon: 'toan', lop: Number(o.grade) || 12, ki: '', nam: '', text: '' }, paperMax: PAPER_STEP
       });
     }
     const st = _memory.get(userKey);
     const done = store.get('ketqua', {});
+    // Cách sắp xếp, hiển thị: nhớ cho lần sau
+    const look = Object.assign({ sort: 'bai', size: 10, psort: 'moi', pview: 'the' }, store.get('hienthi', {}));
     let alive = true, loadId = 0, bodyId = 0, timer = null;
 
     container.innerHTML =
@@ -339,7 +386,8 @@
     function scopeLabel() {
       if (st.paper) return st.paper.ten;
       const m = Bank.subjectsOf(st.manifest).find(function (x) { return x.key === st.mon; });
-      return (m ? [m] : []).concat(findPath(st.menu || [], st.sel)).map(function (n) { return n.label; }).join(' › ');
+      return (m ? [m] : []).concat(findPath(st.menu || [], st.sel)).map(function (n) { return n.label; }).join(' › ') +
+        (st.year ? ' · ' + (st.year === '-' ? 'chưa rõ năm' : 'năm học ' + yearText(Number(st.year))) : '');
     }
 
     function topicLabel(q) {
@@ -347,20 +395,40 @@
       return path.slice(2).map(function (n) { return n.label; }).join(' › ') || (path[1] ? path[1].label : '');
     }
 
+    /** Các câu trong mục đang mở, theo năm học đang chọn. Thi thử cũng lấy câu từ đây. */
+    function inYear() {
+      return st.paper || !st.year ? st.questions : st.questions.filter(function (q) { return String(q.y || '-') === st.year; });
+    }
+
+    function pickHtml(name, label, icon, value, options) {
+      return '<label class="lt-select"><i class="fa-solid ' + icon + '"></i><span>' + label + '</span><select data-lt-set="' + name + '">' + options.map(function (x) {
+        return '<option value="' + esc(x[0]) + '"' + (String(x[0]) === String(value) ? ' selected' : '') + '>' + esc(x[1]) + '</option>';
+      }).join('') + '</select></label>';
+    }
+
+    function yearPickHtml() {
+      const n = {};
+      st.questions.forEach(function (q) { const k = q.y || '-'; n[k] = (n[k] || 0) + 1; });
+      const ys = Object.keys(n).filter(function (k) { return k !== '-'; }).sort(function (a, b) { return b - a; });
+      if (!ys.length) return '';
+      return pickHtml('year', 'Năm học', 'fa-calendar', st.year, [['', 'Tất cả (' + st.questions.length + ')']].concat(
+        ys.map(function (k) { return [k, yearText(Number(k)) + ' (' + n[k] + ')']; }), n['-'] ? [['-', 'Chưa rõ năm (' + n['-'] + ')']] : []));
+    }
+
     function filtered() {
       const lv = Object.keys(st.levels).filter(function (k) { return st.levels[k]; });
-      return st.questions.filter(function (q) {
+      return sortQuestions(inYear().filter(function (q) {
         if (st.type !== 'ALL' && typeOf(q) !== st.type) return false;
         if (lv.length && lv.indexOf(String(q.lv || '').toUpperCase()) < 0) return false;
         // Câu vừa chấm xong vẫn đứng yên để học sinh kịp xem lời giải
         if (st.status === 'NEW' && done[q.id] != null && !st.checked[q.id]) return false;
         if (st.status === 'BAD' && done[q.id] !== 0 && !st.checked[q.id]) return false;
         return true;
-      });
+      }), look.sort);
     }
 
     function progressHtml() {
-      const all = st.questions.filter(canGrade);
+      const all = inYear().filter(canGrade);
       const did = all.filter(function (q) { return done[q.id] != null; });
       const ok = did.filter(function (q) { return done[q.id] === 1; }).length;
       const pct = all.length ? Math.round(did.length / all.length * 100) : 0;
@@ -396,7 +464,7 @@
       }
       return MR.renderQuestionCardHtml(q, {
         index: num, interactive: gradable, userAnswer: a, showSolution: show, hideAnswer: mode === 'exam',
-        topicLabel: mode === 'exam' ? ' ' : topicLabel(q), footHtml: foot, figBaseUrl: figBaseUrl, hasPdf: false
+        topicLabel: mode === 'exam' ? ' ' : [q.y ? yearText(q.y) : '', topicLabel(q)].filter(Boolean).join(' · '), footHtml: foot, figBaseUrl: figBaseUrl, hasPdf: false
       });
     }
 
@@ -465,12 +533,13 @@
 
     function renderPractice() {
       const list = filtered();
+      const PAGE_SIZE = look.size;
       const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
       st.page = Math.min(Math.max(1, st.page), pages);
       const start = (st.page - 1) * PAGE_SIZE;
       const items = list.slice(start, start + PAGE_SIZE).map(function (q, i) { return { q: q, num: start + i + 1 }; });
-      const count = { ALL: st.questions.length };
-      st.questions.forEach(function (q) { count[typeOf(q)] = (count[typeOf(q)] || 0) + 1; });
+      const count = { ALL: inYear().length };
+      inYear().forEach(function (q) { count[typeOf(q)] = (count[typeOf(q)] || 0) + 1; });
 
       const need = st.loading || st.error ? [] : items.map(function (it) { return it.q; }).filter(function (q) { return !Bank.isLoaded(q); });
 
@@ -513,6 +582,9 @@
             }).join('') + '</div><div class="mst-col-switcher lt-cols" role="group" aria-label="Số cột">' +
             [1, 2].map(function (n) { return '<button type="button" class="mst-col-btn' + (st.cols === n ? ' is-active' : '') + '" data-lt-cols="' + n + '">' + n + ' cột</button>'; }).join('') +
           '</div></div>' +
+          '<div class="mst-ribbon-row lt-selects">' + (st.paper ? '' : yearPickHtml()) +
+            pickHtml('sort', 'Sắp xếp', 'fa-arrow-down-wide-short', look.sort, st.paper ? SORTS.filter(function (s) { return s[0] !== 'moi' && s[0] !== 'cu'; }).map(function (s) { return s[0] === 'bai' ? ['bai', 'Theo thứ tự đề'] : s; }) : SORTS) +
+            pickHtml('size', 'Hiển thị', 'fa-list-ol', look.size, SIZES.map(function (n) { return [n, n + ' câu mỗi trang']; })) + '</div>' +
         '</div>' + body;
       if (st.loading || st.error) return;
       if (!need.length) {
@@ -534,8 +606,8 @@
       const best = store.get('dethi', {})[p.id];
       const busy = st.paperBusy === String(p.id);
       const total = p.n.reduce(function (a, b) { return a + b; }, 0);
-      return '<article class="lt-paper"><h4>' + esc(p.ten) + '</h4>' +
-        '<p class="mst-muted">' + (p.nam ? 'Năm học ' + esc(p.nam) + ' · ' : '') + total + ' câu: ' + kinds + (p.thieu ? '. Đề gốc còn ' + p.thieu + ' câu chưa đăng được' : '') + (p.ghi ? '. ' + esc(p.ghi) : '') + '</p>' +
+      return '<article class="lt-paper" data-mon="' + esc(p.mon) + '"><h4>' + esc(p.ten) + '</h4>' +
+        '<p class="mst-muted">' + (p.nam ? 'Năm học ' + esc(p.nam.replace('-', '–')) + ' (' + cohort(p.nam, p.lop) + ') · ' : '') + total + ' câu: ' + kinds + (p.thieu ? '. Đề gốc còn ' + p.thieu + ' câu chưa đăng được' : '') + (p.ghi ? '. ' + esc(p.ghi) : '') + '</p>' +
         '<div class="lt-paper-foot">' +
           (best != null ? '<span class="lt-ok">Điểm cao nhất: <strong>' + vnNum(best) + '</strong></span>' : '') +
           '<button type="button" class="mst-util-btn" data-lt-paper="' + p.id + '"' + (st.paperBusy ? ' disabled' : '') + '>' + (p.cham ? 'Làm từng câu' : 'Xem đề và lời giải') + '</button>' +
@@ -560,18 +632,36 @@
         const on = f[name] === v;
         return '<button type="button" class="mst-chip-btn' + (on ? ' is-active' : '') + '" aria-pressed="' + on + '" data-lt-pf="' + name + '" data-v="' + esc(v) + '">' + esc(label) + '</button>';
       };
-      const inTerm = function (ki) { return filterPapers(st.papers, { mon: f.mon, lop: f.lop, ki: ki, text: f.text }).length; };
-      const list = filterPapers(st.papers, f);
+      const years = Array.from(new Set(filterPapers(st.papers, { mon: f.mon, lop: f.lop }).map(function (p) { return p.nam || '-'; }))).sort().reverse();
+      if (years[years.length - 1] !== '-' && years.indexOf('-') >= 0) years.push(years.splice(years.indexOf('-'), 1)[0]);
+      if (f.nam && years.indexOf(f.nam) < 0) f.nam = '';
+      const inTerm = function (ki) { return filterPapers(st.papers, Object.assign({}, f, { ki: ki })).length; };
+      const inYears = function (nam) { return filterPapers(st.papers, Object.assign({}, f, { nam: nam })).length; };
+      const list = sortPapers(filterPapers(st.papers, f), look.psort, store.get('dethi', {}));
+      const shown = list.slice(0, st.paperMax);
+      const wrap = function (ps) { return '<div class="lt-papers' + (look.pview === 'ds' ? ' is-list' : '') + '">' + ps.map(paperCardHtml).join('') + '</div>'; };
+      // Xếp theo năm thì chia thành từng nhóm năm học có tiêu đề
+      const groupOf = function (p) { return p.nam || (isComposed(p) ? 's' : '-'); };
+      const cards = look.psort !== 'moi' && look.psort !== 'cu' ? wrap(shown) : Array.from(new Set(shown.map(groupOf))).map(function (g) {
+        const name = g === 's' ? 'Đề luyện tập, dùng cho mọi năm học' : g === '-' ? 'Chưa ghi năm học' : 'Năm học ' + g.replace('-', '–') + ' <small>' + cohort(g, f.lop) + '</small>';
+        return '<section class="lt-year"><h3>' + name + ' <span class="mst-tab-count">' + list.filter(function (p) { return groupOf(p) === g; }).length + ' đề</span></h3>' + wrap(shown.filter(function (p) { return groupOf(p) === g; })) + '</section>';
+      }).join('');
       $('[data-lt-paper-filters]').innerHTML =
         (mons.length > 1 ? '<div class="lt-subjects" role="group" aria-label="Môn học">' + mons.map(function (m) { return chip('mon', m.key, m.label); }).join('') + '</div>' : '') +
         '<div class="lt-subjects" role="group" aria-label="Lớp">' + lops.map(function (g) { return chip('lop', g, 'Lớp ' + g); }).join('') + '</div>' +
         '<div class="lt-subjects" role="group" aria-label="Kì thi">' + chip('ki', '', 'Tất cả (' + inTerm('') + ')') +
-          TERMS.filter(function (t) { return f.ki === t[0] || inTerm(t[0]); }).map(function (t) { return chip('ki', t[0], t[1] + ' (' + inTerm(t[0]) + ')'); }).join('') + '</div>';
+          TERMS.filter(function (t) { return f.ki === t[0] || inTerm(t[0]); }).map(function (t) { return chip('ki', t[0], t[1] + ' (' + inTerm(t[0]) + ')'); }).join('') + '</div>' +
+        (years.length > 1 ? '<div class="lt-subjects" role="group" aria-label="Năm học">' + chip('nam', '', 'Mọi năm (' + inYears('') + ')') +
+          years.map(function (y) { return chip('nam', y, (y === '-' ? 'Không ghi năm' : y.replace('-', '–')) + ' (' + inYears(y) + ')'); }).join('') + '</div>' : '') +
+        '<div class="lt-selects">' + pickHtml('psort', 'Sắp xếp', 'fa-arrow-down-wide-short', look.psort, PAPER_SORTS) +
+          '<div class="mst-col-switcher" role="group" aria-label="Kiểu hiển thị">' + [['the', 'fa-table-cells-large', 'Thẻ'], ['ds', 'fa-list', 'Danh sách']].map(function (v) {
+            return '<button type="button" class="mst-col-btn' + (look.pview === v[0] ? ' is-active' : '') + '" aria-pressed="' + (look.pview === v[0]) + '" data-lt-pview="' + v[0] + '"><i class="fa-solid ' + v[1] + '"></i> ' + v[2] + '</button>';
+          }).join('') + '</div></div>';
       box.innerHTML = (st.papersError ? '<p class="lt-bad" role="alert">Không mở được đề. Kiểm tra mạng rồi thử lại.</p>' : '') +
         (list.length
-          ? '<div class="lt-papers">' + list.slice(0, st.paperMax).map(paperCardHtml).join('') + '</div>' +
+          ? cards +
             (list.length > st.paperMax ? '<div class="mst-pagination"><button type="button" class="mst-util-btn" data-lt="more-papers">Xem thêm ' + Math.min(PAPER_STEP, list.length - st.paperMax) + ' đề</button></div>' : '')
-          : '<div class="mst-empty-state"><i class="fa-regular fa-folder-open"></i><p>Không có đề nào khớp. Thử tên trường khác hoặc chọn lớp, kì khác.</p></div>');
+          : '<div class="mst-empty-state"><i class="fa-regular fa-folder-open"></i><p>Không có đề nào khớp. Thử tên trường khác hoặc chọn lớp, kì, năm khác.</p></div>');
     }
 
     function renderPapers() {
@@ -629,7 +719,7 @@
 
     function availability() {
       const c = { TN: 0, DS: 0, TLN: 0 };
-      st.questions.forEach(function (q) { if (canGrade(q)) c[typeOf(q)]++; });
+      inYear().forEach(function (q) { if (canGrade(q)) c[typeOf(q)]++; });
       return c;
     }
 
@@ -739,7 +829,7 @@
 
     async function startExam() {
       if (st.starting) return;
-      const qs = pickExam(st.questions, st.want);
+      const qs = pickExam(inYear(), st.want);
       if (!qs.length) return;
       st.starting = true;
       const b = $('[data-lt="start"]');
@@ -840,6 +930,7 @@
         const parts = await Promise.all(chapters.map(function (c) { return Bank.loadChapter(baseDir, st.manifest, c.key); }));
         if (!alive || id !== loadId) return;
         st.questions = parts.reduce(function (a, x) { return a.concat(x); }, []).filter(function (q) { return matchesKey(q, key); });
+        if (st.year && !inYear().length) st.year = ''; // mục mới không có câu của năm đang chọn
       } catch (_) {
         if (!alive || id !== loadId) return;
         st.questions = [];
@@ -976,13 +1067,14 @@
       if ((el = at('data-lt-pf'))) {
         const k = el.getAttribute('data-lt-pf'), v = el.getAttribute('data-v');
         st.pf[k] = k === 'lop' ? Number(v) : v;
-        if (k !== 'ki') st.pf.ki = '';
+        if (k === 'mon' || k === 'lop') st.pf.ki = '';
         st.paperMax = PAPER_STEP;
         paintPapers();
         const same = $('[data-lt-pf="' + k + '"][data-v="' + v + '"]');
         if (same) same.focus();
         return;
       }
+      if ((el = at('data-lt-pview'))) { look.pview = el.getAttribute('data-lt-pview'); store.set('hienthi', look); paintPapers(); $('[data-lt-pview="' + look.pview + '"]').focus(); return; }
       if ((el = at('data-lt-type'))) { st.type = el.getAttribute('data-lt-type'); st.page = 1; render(); return; }
       if ((el = at('data-lt-level'))) { const k = el.getAttribute('data-lt-level'); st.levels[k] = !st.levels[k]; st.page = 1; render(); return; }
       if ((el = at('data-lt-status'))) { st.status = el.getAttribute('data-lt-status'); st.checked = {}; st.shown = {}; st.answers = {}; st.page = 1; render(); return; }
@@ -1030,6 +1122,16 @@
 
     function onInput(ev) {
       const t = ev.target;
+      if (t.hasAttribute('data-lt-set')) {
+        const k = t.getAttribute('data-lt-set');
+        if (k === 'year') st.year = t.value;
+        else { look[k] = k === 'size' ? Number(t.value) : t.value; store.set('hienthi', look); }
+        st.page = 1;
+        if (k === 'psort') { st.paperMax = PAPER_STEP; paintPapers(); } else render();
+        const same = $('[data-lt-set="' + k + '"]');
+        if (same) same.focus();
+        return;
+      }
       if (t.hasAttribute('data-lt-paper-query')) { st.pf.text = t.value; st.paperMax = PAPER_STEP; paintPapers(); return; }
       if (t.hasAttribute('data-lt-menu-query')) { st.menuQuery = t.value; renderMenu(); return; }
       if (t.hasAttribute('data-lt-want')) {
@@ -1092,6 +1194,7 @@
   return {
     mount: mount, buildMenu: buildMenu, findPath: findPath, matchesKey: matchesKey,
     canGrade: canGrade, gradeOne: gradeOne, gradeExam: gradeExam, pickExam: pickExam, filterPapers: filterPapers,
+    sortPapers: sortPapers, sortQuestions: sortQuestions, cohort: cohort,
     forget: function () { _memory.clear(); }
   };
 }));

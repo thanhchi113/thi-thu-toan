@@ -2608,6 +2608,25 @@ button.lt-caret { cursor: pointer; }
 .mst-sign { text-align: right; font-style: italic; }
 .mst-greet { font-style: italic; }
 
+/* Sắp xếp, năm học, kiểu hiển thị */
+.lt-selects { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 8px 14px; }
+.lt-select { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; color: var(--mst-text-2); }
+.lt-select select { appearance: auto; min-height: 34px; max-width: 220px; padding: 4px 8px; border: 1px solid var(--mst-border); border-radius: var(--mst-radius-control); background: var(--mst-surface); color: var(--mst-text); font: inherit; font-weight: 600; cursor: pointer; }
+.lt-year + .lt-year { margin-top: 22px; }
+.lt-year h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin: 0 0 10px; font-size: 16px; font-weight: 800; color: var(--mst-text); }
+.lt-year h3 small { font-size: 12.5px; font-weight: 600; color: var(--mst-text-2); }
+.lt-papers.is-list { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+@media (min-width: 768px) {
+  .is-list .lt-paper { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; row-gap: 2px; padding: 10px 14px; }
+  .is-list .lt-paper-foot { grid-column: 2; grid-row: 1 / span 2; align-self: center; margin: 0; padding: 0; }
+}
+@media (max-width: 767px) {
+  .lt-select { flex: 1 1 100%; }
+  .is-list .lt-paper { padding: 10px 12px; gap: 2px; }
+  .is-list .lt-paper p { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .lt-select select { flex: 1; max-width: none; min-height: 40px; font-size: 16px; }
+}
+
 /* Đề giữa kì, cuối kì */
 .lt-paper-filters { display: flex; flex-direction: column; gap: 8px; }
 .lt-papers { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 12px; }
