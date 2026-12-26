@@ -153,7 +153,7 @@
       const job = fetch(baseDir + '/de.json', { cache: 'no-cache' }).then(function (res) {
         if (!res.ok) throw new Error('Không tải được danh sách đề (' + res.status + ')');
         return res.json();
-      }).then(function (d) { return d.de; });
+      }).then(function (d) { d.de.mon = d.mon; return d.de; }); // mon: các môn có đề, đúng thứ tự hiện
       job.catch(function () { _fileCache.delete(memo); });
       _fileCache.set(memo, job);
     }

@@ -535,7 +535,7 @@
       const busy = st.paperBusy === String(p.id);
       const total = p.n.reduce(function (a, b) { return a + b; }, 0);
       return '<article class="lt-paper"><h4>' + esc(p.ten) + '</h4>' +
-        '<p class="mst-muted">' + (p.nam ? 'Năm học ' + esc(p.nam) + ' · ' : '') + total + ' câu: ' + kinds + (p.thieu ? '. Đề gốc còn ' + p.thieu + ' câu chưa đăng được' : '') + '</p>' +
+        '<p class="mst-muted">' + (p.nam ? 'Năm học ' + esc(p.nam) + ' · ' : '') + total + ' câu: ' + kinds + (p.thieu ? '. Đề gốc còn ' + p.thieu + ' câu chưa đăng được' : '') + (p.ghi ? '. ' + esc(p.ghi) : '') + '</p>' +
         '<div class="lt-paper-foot">' +
           (best != null ? '<span class="lt-ok">Điểm cao nhất: <strong>' + vnNum(best) + '</strong></span>' : '') +
           '<button type="button" class="mst-util-btn" data-lt-paper="' + p.id + '"' + (st.paperBusy ? ' disabled' : '') + '>' + (p.cham ? 'Làm từng câu' : 'Xem đề và lời giải') + '</button>' +
@@ -553,7 +553,7 @@
         return;
       }
       const f = st.pf;
-      const mons = Bank.subjectsOf(st.manifest || {}).filter(function (m) { return st.papers.some(function (p) { return p.mon === m.key; }); });
+      const mons = st.papers.mon || [];
       const lops = GRADES.map(function (g) { return g[1]; }).filter(function (g) { return st.papers.some(function (p) { return p.mon === f.mon && p.lop === g; }); });
       if (lops.length && lops.indexOf(f.lop) < 0) f.lop = lops[0];
       const chip = function (name, v, label) {

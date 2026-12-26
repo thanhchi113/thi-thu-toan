@@ -150,13 +150,14 @@ all.forEach((q, i) => {
 // 8. Đề giữa kì, cuối kì
 const papers = await Bank.loadPapers('bank/v2');
 assert.ok(papers.length > 300, 'Có đủ đề');
+['toan', 'anh', 'khtn', 'li', 'hoa', 'sinh', 'su', 'dia'].forEach((k) => assert.ok(papers.some((p) => p.mon === k), 'Có đề môn ' + k));
 assert.strictEqual(new Set(papers.map((p) => p.id)).size, papers.length);
 assert.strictEqual(new Set(papers.map((p) => [p.ten, p.ki, p.lop, p.nam].join('|'))).size, papers.length, 'Tên đề không trùng nhau');
 assert.strictEqual(fs.readdirSync(path.join(goc, 'bank/v2/d')).length, papers.length, 'Không có tệp đề thừa');
 const khoCau = new Map(all.map((q) => [q.id, q]));
 let cauDe = 0;
 for (const p of papers) {
-  assert.ok(/^(GK|CK)[12]$/.test(p.ki) && p.lop >= 6 && p.lop <= 12 && p.phut > 0 && dsMon.some((m) => m.key === p.mon), 'Thông tin đề ' + p.id);
+  assert.ok(/^(GK|CK)[12]$/.test(p.ki) && p.lop >= 6 && p.lop <= 12 && p.phut > 0 && papers.mon.some((m) => m.key === p.mon && m.label), 'Thông tin đề ' + p.id);
   const qs = await Bank.loadPaper('bank/v2', p);
   cauDe += qs.length;
   assert.strictEqual(new Set(qs.map((q) => q.id)).size, qs.length, 'Câu trong đề không lặp ' + p.id);
@@ -173,7 +174,7 @@ for (const p of papers) {
     assert.strictEqual(P.gradeExam(qs, bai).score, 10, 'Làm đúng hết câu máy chấm được thì 10 điểm: đề ' + p.id);
     assert.strictEqual(P.gradeExam(qs, {}).score, 0);
   }
-  if (p.id % 7 === 0) qs.forEach((q) => {
+  if (typeof p.id === 'string' || p.id % 7 === 0) qs.forEach((q) => {
     assert.ok(!/data-mst-ok|data-mst-reveal|mst-solution|is-correct/.test(MR.renderQuestionCardHtml(q, { interactive: P.canGrade(q), hideAnswer: true, footHtml: '', topicLabel: ' ' })), 'Lộ đáp án: ' + q.id);
     const m = /\\[a-zA-Z]{3,}/.exec([q.q, q.sol, q.p || ''].concat(q.ch.map((c) => c.text)).map(chu).join(' '));
     assert.ok(!m, 'Lộ mã lệnh ' + (m && m[0]) + ' ở câu ' + q.id);
