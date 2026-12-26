@@ -37,10 +37,12 @@
 
   // ---------- Mục lục ----------
 
-  /** manifest.tree → [{key, label, count, groups: [{label, chapters: [{key, label, count, shardIds, lessons: [{key, label, count, topics}]}]}]}] */
+  /** manifest.tree → [{key, label, count, groups: [{label, chapters: [{key, label, count, lessons: [{key, label, count, topics}]}]}]}] */
   function buildMenu(manifest) {
     const tree = (manifest && manifest.tree) || {};
-    const kids = function (o) { return Object.keys(o || {}).sort(); };
+    // Theo số thứ tự (2 trước 10); mục chưa có tên ("Bài 6", "Tổng hợp"...) xếp sau cùng
+    const rank = function (k, n) { return (/^(?:Chương|Bài|Dạng) \w+$|^Tổng hợp$/.test(n.label || '') ? 1000 : 0) + (/^\d+$/.test(k) ? Number(k) : k.length < 2 ? 100 + k.charCodeAt(0) : 0); };
+    const kids = function (o) { return Object.keys(o || {}).sort(function (a, b) { return rank(a, o[a]) - rank(b, o[b]) || (a < b ? -1 : 1); }); };
     return GRADES.filter(function (g) { return tree[g[0]]; }).map(function (g) {
       const node = tree[g[0]];
       return {
@@ -52,7 +54,7 @@
             chapters: kids(sub.chapters).map(function (ck) {
               const ch = sub.chapters[ck];
               return {
-                key: ck, label: ch.label || ck, count: ch.count || 0, shardIds: ch.shardIds || [],
+                key: ck, label: ch.label || ck, count: ch.count || 0,
                 lessons: kids(ch.lessons).map(function (lk) {
                   const ls = ch.lessons[lk];
                   return {
@@ -110,6 +112,7 @@
   /** Câu máy chấm được. Tự luận và câu thiếu đáp án rõ ràng thì chỉ xem lời giải. */
   function canGrade(q) {
     const t = typeOf(q);
+    if (typeof q.q !== 'string' && q.gr != null) return q.gr === 1; // chưa tải nội dung: theo mục lục
     const ch = Array.isArray(q.ch) ? q.ch : [];
     if (t === 'TN') return ch.length === 4 && ch.filter(isTrue).length === 1;
     if (t === 'DS') return ch.length === 4;
@@ -223,7 +226,7 @@
     const first = !_memory.has(userKey);
     if (first) {
       _memory.set(userKey, {
-        menu: null, shardFiles: {}, error: '', loading: true,
+        menu: null, manifest: null, bodyError: false, starting: false, error: '', loading: true,
         sel: '', open: {}, menuHidden: false, drawer: false, menuQuery: '',
         type: 'ALL', levels: {}, status: 'ALL', cols: 1, page: 1,
         view: 'practice', questions: [], answers: {}, checked: {}, shown: {},
@@ -233,7 +236,7 @@
     }
     const st = _memory.get(userKey);
     const done = store.get('ketqua', {});
-    let alive = true, loadId = 0, timer = null;
+    let alive = true, loadId = 0, bodyId = 0, timer = null;
 
     container.innerHTML =
       '<div class="mst-workspace lt-root">' +
@@ -428,11 +431,13 @@
       const count = { ALL: st.questions.length };
       st.questions.forEach(function (q) { count[typeOf(q)] = (count[typeOf(q)] || 0) + 1; });
 
+      const need = st.loading || st.error ? [] : items.map(function (it) { return it.q; }).filter(function (q) { return !Bank.isLoaded(q); });
+
       let body;
-      if (st.error) {
-        body = '<div class="mst-empty-state"><i class="fa-solid fa-triangle-exclamation"></i><p>' + esc(st.error) + '</p>' +
+      if (st.error || (need.length && st.bodyError)) {
+        body = '<div class="mst-empty-state"><i class="fa-solid fa-triangle-exclamation"></i><p>' + esc(st.error || 'Không tải được câu hỏi. Kiểm tra mạng rồi thử lại.') + '</p>' +
           '<button type="button" class="mst-util-btn is-primary" data-lt="retry">Thử lại</button></div>';
-      } else if (st.loading) {
+      } else if (st.loading || need.length) {
         body = '<div class="mst-loading-state"><i class="fa-solid fa-spinner fa-spin"></i> Đang tải câu hỏi...</div>';
       } else if (!items.length) {
         body = '<div class="mst-empty-state"><i class="fa-regular fa-folder-open"></i><p>Không có câu nào phù hợp. Thử bỏ bớt bộ lọc hoặc chọn mục khác.</p></div>';
@@ -467,7 +472,16 @@
             [1, 2].map(function (n) { return '<button type="button" class="mst-col-btn' + (st.cols === n ? ' is-active' : '') + '" data-lt-cols="' + n + '">' + n + ' cột</button>'; }).join('') +
           '</div></div>' +
         '</div>' + body;
-      if (!st.loading && !st.error) finishCards(items, 'practice');
+      if (st.loading || st.error) return;
+      if (!need.length) {
+        finishCards(items, 'practice');
+        Bank.loadBodies(list.slice(start + PAGE_SIZE, start + 2 * PAGE_SIZE)).catch(function () { /* trang kế, tải lại khi mở tới */ });
+      } else if (!st.bodyError) {
+        const id = ++bodyId;
+        Bank.loadBodies(need).catch(function () { st.bodyError = true; }).then(function () {
+          if (alive && id === bodyId && st.view === 'practice') render();
+        });
+      }
     }
 
     function availability() {
@@ -574,9 +588,23 @@
       }
     }
 
-    function startExam() {
+    async function startExam() {
+      if (st.starting) return;
       const qs = pickExam(st.questions, st.want);
       if (!qs.length) return;
+      st.starting = true;
+      const b = $('[data-lt="start"]');
+      if (b) { b.disabled = true; b.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang lấy đề...'; }
+      try {
+        await Bank.loadBodies(qs);
+      } catch (_) {
+        if (alive && b) { b.disabled = false; b.textContent = 'Không tải được đề, bấm để thử lại'; }
+        return;
+      } finally {
+        st.starting = false;
+      }
+      // Trong lúc chờ, học sinh có thể đã rời mục này
+      if (!alive || st.view !== 'setup' || st.exam) return;
       const now = Date.now();
       st.exam = { scope: scopeLabel(), questions: qs, answers: {}, startedAt: now, endsAt: now + st.minutes * 60000 };
       st.askSubmit = false;
@@ -642,12 +670,12 @@
       const key = st.sel;
       st.loading = true;
       st.error = '';
+      st.bodyError = false;
       render();
       try {
         const path = findPath(st.menu, key);
         const chapters = path[1] ? [path[1]] : path[0].groups.reduce(function (a, g) { return a.concat(g.chapters); }, []);
-        const files = chapters.reduce(function (a, c) { return a.concat(c.shardIds); }, []);
-        const parts = await Promise.all(files.map(function (f) { return Bank.fetchShard(baseDir + '/' + (st.shardFiles[f] || ('shards/' + f + '.json'))); }));
+        const parts = await Promise.all(chapters.map(function (c) { return Bank.loadChapter(baseDir, st.manifest, c.key); }));
         if (!alive || id !== loadId) return;
         st.questions = parts.reduce(function (a, x) { return a.concat(x); }, []).filter(function (q) { return matchesKey(q, key); });
       } catch (_) {
@@ -677,7 +705,7 @@
         const manifest = await Bank.fetchManifest(manifestUrl);
         if (!alive) return;
         st.menu = buildMenu(manifest);
-        (manifest.shards || []).forEach(function (s) { st.shardFiles[s.id] = s.file; });
+        st.manifest = manifest;
         const g = st.menu.find(function (x) { return x.num === Number(o.grade); }) || st.menu[0];
         if (!g) throw new Error('trống');
         const ch = g.groups[0] && g.groups[0].chapters[0];

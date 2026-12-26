@@ -1,5 +1,7 @@
-const CACHE_NAME = 'khao-thi-toan-shell-v38';
+const CACHE_NAME = 'khao-thi-toan-shell-v39';
 const PDF_CACHE_NAME = 'khao-thi-pdfs-v1';
+const BANK_CACHE_NAME = 'khao-thi-kho-cau-hoi-v1';
+const BANK_CACHE_MAX = 1500;
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -12,6 +14,7 @@ const SHELL_ASSETS = [
   './js/curriculum_data.js',
   './js/seed_data.js',
   './js/tex_question_parser.js',
+  './js/latex_engine.js',
   './js/math_renderer.js',
   './js/chibank_view.js',
   './js/practice_view.js',
@@ -54,7 +57,7 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys
-          .filter((k) => k !== CACHE_NAME && k !== PDF_CACHE_NAME)
+          .filter((k) => k !== CACHE_NAME && k !== PDF_CACHE_NAME && k !== BANK_CACHE_NAME)
           .map((k) => caches.delete(k))
       )
     )
@@ -88,6 +91,25 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (!req.url.startsWith(self.location.origin)) return;
+
+  // Kho câu hỏi: gói có ?v= và hình đặt tên theo nội dung không bao giờ đổi, nên lấy bản đã lưu trước
+  if (urlObj.pathname.includes('/bank/v2/') && (urlObj.searchParams.has('v') || urlObj.pathname.endsWith('.webp'))) {
+    event.respondWith(
+      caches.open(BANK_CACHE_NAME).then(async (cache) => {
+        const hit = await cache.match(req);
+        if (hit) return hit;
+        const res = await fetch(req);
+        if (res && res.status === 200) {
+          cache.put(req, res.clone())
+            .then(() => cache.keys())
+            .then((keys) => (keys.length > BANK_CACHE_MAX ? Promise.all(keys.slice(0, 300).map((k) => cache.delete(k))) : null))
+            .catch(() => {});
+        }
+        return res;
+      })
+    );
+    return;
+  }
 
   // Stale-While-Revalidate cho các file PDF tĩnh nội bộ (/pdfs/)
   if (urlObj.pathname.includes('/pdfs/')) {

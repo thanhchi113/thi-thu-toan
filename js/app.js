@@ -15897,7 +15897,7 @@ const App = {
     if (!isAdmin) {
       const u = this.state.currentUser || {};
       this._activeChiBankInstance = view.mount(host, {
-        manifestUrl: 'bank/manifest.json',
+        manifestUrl: 'bank/v2/manifest.json',
         figBaseUrl: 'bank/figs',
         userKey: u.studentId || 'xem-truoc',
         grade: this.getStudentGrade(u)
@@ -15905,7 +15905,7 @@ const App = {
       return this._activeChiBankInstance;
     }
     this._activeChiBankInstance = ChiBankView.mount(host, {
-      manifestUrl: 'bank/manifest.json',
+      manifestUrl: 'bank/v2/manifest.json',
       figBaseUrl: 'bank/figs',
       allowBasket: true,
       showSolutionsDefault: false,

@@ -2573,3 +2573,17 @@ button.lt-caret { cursor: pointer; }
   .lt-result-actions { flex-direction: row; flex-wrap: wrap; }
   .lt-exam-bar .lt-jump { flex-wrap: nowrap; overflow-x: auto; }
 }
+
+/* Bộ dựng LaTeX (latex_engine.js) */
+.mst-par { display: block; height: 0.55em; }
+.mst-math-block { display: block; margin: 0.5em 0; overflow-x: auto; overflow-y: hidden; text-align: center; }
+.mst-math-block .katex-display { margin: 0; }
+.mst-math[data-ok="0"] { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 0.85em; overflow-wrap: anywhere; }
+/* Công thức dài hơn khung thì cuộn ngang trong khung, không đẩy rộng cả trang */
+.mst-math.is-wide { display: block; max-width: 100%; overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+.mst-qcard-body ul.mst-items { list-style: none; margin: 0.4em 0; padding: 0; }
+.mst-qcard-body ul.mst-items > li { display: flex; gap: 6px; }
+.mst-items > li > .mst-itemch-label { flex: none; margin: 0; }
+.mst-items > li > .mst-itemch-body { display: block; flex: 1 1 auto; min-width: 0; }
+.mst-key { display: inline-block; min-width: 1.7em; padding: 0 5px; margin: 1px; border: 1px solid var(--mst-border); border-radius: 5px; background: var(--mst-raised); font: 700 11.5px/1.7 'JetBrains Mono', ui-monospace, monospace; text-align: center; }
+.mst-qcard-body blockquote { margin: 0.5em 0; padding-left: 12px; border-left: 3px solid var(--mst-border); }

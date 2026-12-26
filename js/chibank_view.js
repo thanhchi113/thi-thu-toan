@@ -42,7 +42,8 @@
   ];
 
   const _manifestCache = new Map();
-  const _shardCache = new Map();
+  const _fileCache = new Map();
+  const SEARCH_MAX = 3000; // tìm theo nội dung phải tải hết câu trong mục, nên giới hạn
 
   function esc(str) {
     if (root.MathRenderer && root.MathRenderer.escapeHtml) {
@@ -69,13 +70,6 @@
     return idx >= 0 ? manifestUrl.slice(0, idx) : '.';
   }
 
-  function resolveShardUrl(baseDir, shardFile) {
-    if (!shardFile) return '';
-    if (/^https?:\/\//i.test(shardFile) || shardFile.startsWith('/')) return shardFile;
-    if (shardFile.startsWith(baseDir + '/')) return shardFile;
-    return baseDir + '/' + shardFile.replace(/^\.\//, '');
-  }
-
   async function fetchManifest(manifestUrl) {
     if (_manifestCache.has(manifestUrl)) return _manifestCache.get(manifestUrl);
     const res = await fetch(manifestUrl, { cache: 'no-cache' });
@@ -85,14 +79,89 @@
     return data;
   }
 
-  async function fetchShard(shardUrl) {
-    if (_shardCache.has(shardUrl)) return _shardCache.get(shardUrl);
-    const res = await fetch(shardUrl);
-    if (!res.ok) throw new Error('Không tải được shard ' + shardUrl + ' (' + res.status + ')');
-    const data = await res.json();
-    const arr = Array.isArray(data) ? data : (Array.isArray(data.questions) ? data.questions : []);
-    _shardCache.set(shardUrl, arr);
-    return arr;
+  // ---------- Kho câu hỏi (bank/v2, do cloud/xuat_luyen_tap.mjs tạo) ----------
+  // i/<chương>.json: mục lục nhẹ của chương. q/<chương>/<n>.json: nội dung, mỗi gói manifest.block câu.
+  // Mở chương nào chỉ tải mục lục chương đó, xem trang nào mới tải nội dung trang đó.
+
+  function fetchJson(url) {
+    if (!_fileCache.has(url)) {
+      const job = fetch(url).then(function (res) {
+        if (!res.ok) throw new Error('Không tải được ' + url + ' (' + res.status + ')');
+        return res.json();
+      });
+      job.catch(function () { _fileCache.delete(url); });
+      _fileCache.set(url, job);
+    }
+    return _fileCache.get(url);
+  }
+
+  /** Danh sách câu của một chương, chưa có nội dung. Cùng một chương luôn trả cùng một mảng. */
+  function loadChapter(baseDir, manifest, key) {
+    const url = baseDir + '/i/' + key + '.json?v=' + manifest.ver;
+    const memo = 'stubs:' + url;
+    if (!_fileCache.has(memo)) {
+      const job = fetchJson(url).then(function (rows) {
+        return rows.map(function (r, n) {
+          const q = {
+            id: 'cb_' + r[0], id6: key + r[3] + r[1] + (r[2] === '0' ? '' : '-' + r[2]),
+            g: key[0], s: key[1], c: key[2], ls: r[1], tp: r[2], lv: r[3], t: r[4], gr: r[5], hasTikz: Boolean(r[6])
+          };
+          Object.defineProperty(q, '_at', { value: { base: baseDir, ver: manifest.ver, file: 'q/' + key + '/' + Math.floor(n / manifest.block) + '.json' } });
+          return q;
+        });
+      });
+      job.catch(function () { _fileCache.delete(memo); });
+      _fileCache.set(memo, job);
+    }
+    return _fileCache.get(memo);
+  }
+
+  function isLoaded(q) { return typeof q.q === 'string'; }
+
+  /** Tải nội dung cho các câu còn thiếu, ghi thẳng vào từng câu */
+  async function loadBodies(list) {
+    const groups = new Map();
+    list.forEach(function (q) {
+      if (isLoaded(q) || !q._at) return;
+      const url = q._at.base + '/' + q._at.file + '?v=' + q._at.ver;
+      if (!groups.has(url)) groups.set(url, []);
+      groups.get(url).push(q);
+    });
+    const urls = Array.from(groups.keys());
+    let next = 0;
+    async function worker() {
+      while (next < urls.length) {
+        const url = urls[next++];
+        const byId = new Map((await fetchJson(url)).map(function (b) { return ['cb_' + b.id, b]; }));
+        // Đã chép sang từng câu thì không cần giữ cả gói trong bộ nhớ
+        if (groups.size > 20) _fileCache.delete(url);
+        groups.get(url).forEach(function (q) {
+          const b = byId.get(q.id);
+          if (!b) throw new Error('Thiếu nội dung câu ' + q.id);
+          const figs = {};
+          Object.keys(b.figs || {}).forEach(function (h) {
+            figs[h] = { url: q._at.base + '/f/' + h.slice(0, 2) + '/' + h + '.webp', w: b.figs[h][0], h: b.figs[h][1] };
+          });
+          q.id6 = b.id6;
+          q.ch = (b.ch || []).map(function (text, i) { return { text: text, ok: b.ok[i] === '1' }; });
+          q.sa = b.sa || '';
+          q.sol = b.sol || '';
+          q.figs = figs;
+          q.q = b.q;
+        });
+      }
+    }
+    await Promise.all([0, 1, 2, 3, 4, 5].map(worker));
+  }
+
+  /** Hình trong kho là ảnh, tệp .tex chỉ ghi được địa chỉ của ảnh */
+  function figToLink(tex, figs) {
+    return String(tex || '').replace(/\\cbfig\{([^{}]+)\}|\[\[FIG:([^\]]+)\]\]/g, function (_, a, b) {
+      const h = a || b;
+      const f = figs && figs[h];
+      const url = (f && (f.url || (typeof f === 'string' && f))) || ('bank/figs/' + h + '.svg');
+      return '\\texttt{[Hình: ' + (typeof location !== 'undefined' ? new URL(url, location.href).href : url).replace(/_/g, '\\_') + ']}';
+    });
   }
 
   /**
@@ -114,7 +183,9 @@
       ''
     ];
 
-    function pushQuestion(q) {
+    function pushQuestion(q0) {
+      const link = function (t) { return figToLink(t, q0.figs); };
+      const q = Object.assign({}, q0, { q: link(q0.q), sol: link(q0.sol), ch: (q0.ch || []).map(function (c) { return Object.assign({}, c, { text: link(c.text) }); }) });
       const idTag = q.id6 ? '%[' + q.id6 + ']' : '';
       lines.push('\\begin{ex}' + idTag);
       lines.push((q.q || '').trim());
@@ -264,6 +335,7 @@
       showAllSol: Boolean(o.showSolutionsDefault),
       mobileSidebarOpen: false,
       loadedQuestions: [],       // questions for current grade/chapter selection
+      bodyError: false,
       basket: new Map(),         // id -> question object
       previewModalOpen: false,
       texPreviewMode: false,
@@ -271,105 +343,78 @@
       texPreviewQuestions: []
     };
 
-    function getShardsForGrade(gradeCode) {
-      if (!state.manifest || !Array.isArray(state.manifest.shards)) return [];
-      return state.manifest.shards.filter(function (sh) {
-        return normalizeGradeCode(sh.grade) === gradeCode;
-      });
-    }
-
     function getGradeCount(gradeCode) {
-      const shards = getShardsForGrade(gradeCode);
-      let sum = 0;
-      for (let i = 0; i < shards.length; i++) sum += (shards[i].count || 0);
-      return sum;
-    }
-
-    function getChapterKey(sh) {
-      return normalizeGradeCode(sh.grade) + String(sh.subject || '') + String(sh.chapter || '');
+      const g = state.manifest && state.manifest.tree[gradeCode];
+      return g ? g.count : 0;
     }
 
     function buildChaptersForGrade(gradeCode) {
-      const shards = getShardsForGrade(gradeCode);
-      const map = new Map();
-      shards.forEach(function (sh) {
-        const key = getChapterKey(sh);
-        if (!map.has(key)) {
-          map.set(key, {
-            key: key,
-            subject: sh.subject || '',
-            chapter: sh.chapter || '',
-            label: sh.label || ('Chương ' + (sh.chapter || '') + ' (' + key + ')'),
-            count: 0,
-            shards: [],
-            lessons: []
+      const g = state.manifest && state.manifest.tree[gradeCode];
+      const out = [];
+      Object.keys((g && g.subjects) || {}).sort().forEach(function (s) {
+        const chapters = g.subjects[s].chapters;
+        Object.keys(chapters).sort().forEach(function (key) {
+          const ch = chapters[key];
+          out.push({
+            key: key, label: ch.label, count: ch.count,
+            lessons: Object.keys(ch.lessons).sort(function (a, b) {
+              const un = function (k) { return /^Bài \w$/.test(ch.lessons[k].label) ? 1 : 0; }; // bài chưa có tên xếp sau
+              return un(a) - un(b) || (a < b ? -1 : 1);
+            }).map(function (lk) { return { key: lk, label: ch.lessons[lk].label, count: ch.lessons[lk].count }; })
           });
-        }
-        const entry = map.get(key);
-        entry.count += (sh.count || 0);
-        entry.shards.push(sh);
-      });
-
-      // Attach lessons from manifest.tree if present
-      const tree = state.manifest && state.manifest.tree;
-      if (tree && typeof tree === 'object') {
-        map.forEach(function (chap, key) {
-          const subject = tree[gradeCode] && tree[gradeCode].subjects && tree[gradeCode].subjects[chap.subject];
-          const treeNode = tree[key] || (subject && subject.chapters && subject.chapters[key]);
-          if (treeNode && treeNode.lessons && typeof treeNode.lessons === 'object') {
-            Object.keys(treeNode.lessons).forEach(function (lsKey) {
-              const lsVal = treeNode.lessons[lsKey];
-              chap.lessons.push({
-                key: lsKey,
-                label: typeof lsVal === 'string' ? lsVal : (lsVal.label || ('Bài ' + lsKey)),
-                count: typeof lsVal === 'object' ? (lsVal.count || 0) : 0
-              });
-            });
-          }
         });
-      }
-
-      return Array.from(map.values());
+      });
+      return out;
     }
 
+    let loadId = 0;
     async function loadCurrentSelectionQuestions() {
       if (!state.manifest) return;
+      const id = ++loadId;
       state.loadingShard = true;
+      state.bodyError = false;
       render();
       try {
-        const chapters = buildChaptersForGrade(state.gradeCode);
-        let targetShards = [];
-        if (state.selectedChapterKey === 'ALL') {
-          // Load up to first 6 shards of grade or all shards of grade
-          chapters.forEach(function (ch) {
-            ch.shards.forEach(function (sh) { targetShards.push(sh); });
-          });
-        } else {
-          const found = chapters.find(function (ch) { return ch.key === state.selectedChapterKey; });
-          if (found) targetShards = found.shards;
-        }
-        const results = await Promise.all(targetShards.map(function (sh) {
-          return fetchShard(resolveShardUrl(baseDir, sh.file)).catch(function () { return []; });
-        }));
-        const merged = [];
-        results.forEach(function (arr) {
-          for (let i = 0; i < arr.length; i++) merged.push(arr[i]);
-        });
-        state.loadedQuestions = merged;
+        const keys = state.selectedChapterKey === 'ALL'
+          ? buildChaptersForGrade(state.gradeCode).map(function (ch) { return ch.key; })
+          : [state.selectedChapterKey];
+        const results = await Promise.all(keys.map(function (k) { return loadChapter(baseDir, state.manifest, k); }));
+        if (id !== loadId) return;
+        state.loadedQuestions = [].concat.apply([], results);
         state.page = 1;
-      } catch (err) {
-        state.error = err.message || 'Lỗi tải dữ liệu câu hỏi.';
-      } finally {
-        state.loadingShard = false;
-        render();
+      } catch (_) {
+        if (id !== loadId) return;
+        state.loadedQuestions = [];
+        state.bodyError = true;
       }
+      state.loadingShard = false;
+      render();
+    }
+
+    let bodyJob = 0;
+    function fetchBodies(list) {
+      const id = ++bodyJob;
+      loadBodies(list).then(function () { state.bodyError = false; }, function () { state.bodyError = true; }).then(function () {
+        if (id === bodyJob && !state.destroyed) renderKeepFocus();
+      });
+    }
+
+    /** Đang gõ ô tìm kiếm thì vẽ lại không được làm mất con trỏ */
+    function renderKeepFocus() {
+      const el = document.activeElement;
+      const name = el && container.contains(el) && ['data-cb-search', 'data-cb-tree-search'].find(function (n) { return el.hasAttribute(n); });
+      const caret = name ? el.selectionStart : 0;
+      render();
+      const next = name && container.querySelector('[' + name + ']');
+      if (next) { next.focus(); next.setSelectionRange(caret, caret); }
     }
 
     function getActiveSourceQuestions() {
       return state.texPreviewMode ? state.texPreviewQuestions : state.loadedQuestions;
     }
 
-    function getFilteredQuestions() {
+    /** skipText: bỏ qua ô tìm kiếm, để biết cần tải nội dung của những câu nào */
+    function getFilteredQuestions(skipText) {
       const src = getActiveSourceQuestions();
       const query = state.search.trim().toLowerCase();
       const activeLevels = Object.keys(state.levelFilter).filter(function (k) { return state.levelFilter[k]; });
@@ -390,7 +435,7 @@
         }
         if (state.tikzFilter === 'YES' && !q.hasTikz) return false;
         if (state.tikzFilter === 'NO' && q.hasTikz) return false;
-        if (query) {
+        if (query && !skipText) {
           const hay = ((q.q || '') + ' ' + (q.id6 || '') + ' ' + (q.id || '') + ' ' + (q.sol || '')).toLowerCase();
           if (hay.indexOf(query) === -1) return false;
         }
@@ -419,7 +464,6 @@
         : chapters;
 
       const totalPublished = (state.manifest && state.manifest.publishedQuestions) || 0;
-      const totalBank = (state.manifest && state.manifest.totalBankQuestions) || totalPublished;
 
       return (
         '<aside class="mst-sidebar' + (state.mobileSidebarOpen ? ' is-open' : '') + '">' +
@@ -428,7 +472,7 @@
               '<i class="fa-solid fa-database"></i>' +
               '<div>' +
                 '<div class="mst-sidebar-title">Chi-Bank Toán</div>' +
-                '<div class="mst-sidebar-sub">' + totalPublished.toLocaleString('vi-VN') + ' / ' + totalBank.toLocaleString('vi-VN') + ' câu</div>' +
+                '<div class="mst-sidebar-sub">' + totalPublished.toLocaleString('vi-VN') + ' câu</div>' +
               '</div>' +
             '</div>' +
             '<button type="button" class="mst-icon-btn mst-mobile-only" data-cb-toggle-sidebar="1" title="Đóng mục lục">' +
@@ -634,6 +678,18 @@
       const startIdx = (state.page - 1) * PAGE_SIZE;
       const pageItems = filtered.slice(startIdx, startIdx + PAGE_SIZE);
 
+      // Nội dung chỉ tải khi cần: cả mục nếu đang tìm chữ, còn lại là trang đang xem và trang kế
+      let needBodies = [];
+      let searchNote = '';
+      if (!state.texPreviewMode && !state.loadingShard && !state.bodyError) {
+        if (state.search.trim()) {
+          const scope = getFilteredQuestions(true);
+          if (scope.length <= SEARCH_MAX) needBodies = scope.filter(function (q) { return !isLoaded(q); });
+          else searchNote = '<p class="mst-muted">Mục này có ' + scope.length.toLocaleString('vi-VN') + ' câu nên chỉ tìm theo ID. Chọn một bài để tìm cả trong nội dung.</p>';
+        }
+        if (!needBodies.length) needBodies = pageItems.filter(function (q) { return !isLoaded(q); });
+      }
+
       const texBannerHtml = state.texPreviewMode
         ? '<div class="mst-tex-banner">' +
             '<div><i class="fa-solid fa-file-code"></i> Đang xem thử file <strong>' + esc(state.texPreviewFilename) + '</strong> (' + state.texPreviewQuestions.length + ' câu)</div>' +
@@ -647,7 +703,10 @@
         : '';
 
       let gridHtml = '';
-      if (state.loadingShard) {
+      if (state.bodyError && !state.texPreviewMode) {
+        gridHtml = '<div class="mst-empty-state"><i class="fa-solid fa-triangle-exclamation"></i><p>Không tải được câu hỏi. Kiểm tra mạng rồi thử lại.</p>' +
+          '<button type="button" class="mst-util-btn is-primary" data-cb-retry="1">Thử lại</button></div>';
+      } else if (state.loadingShard || needBodies.length) {
         gridHtml = '<div class="mst-loading-state"><i class="fa-solid fa-spinner fa-spin"></i> Đang tải câu hỏi...</div>';
       } else if (pageItems.length === 0) {
         gridHtml = '<div class="mst-empty-state"><i class="fa-regular fa-folder-open"></i><p>Không tìm thấy câu hỏi nào phù hợp bộ lọc hiện tại.</p></div>';
@@ -683,7 +742,7 @@
           '<div class="mst-main">' +
             texBannerHtml +
             renderRibbonHtml(srcQuestions.length, typeCounts) +
-            gridHtml +
+            searchNote + gridHtml +
             paginationHtml +
           '</div>' +
         '</div>' +
@@ -693,6 +752,9 @@
       if (root.MathRenderer && root.MathRenderer.renderMathInElementSafe) {
         root.MathRenderer.renderMathInElementSafe(container);
       }
+
+      if (needBodies.length) fetchBodies(needBodies);
+      else if (!state.texPreviewMode && !state.bodyError) loadBodies(filtered.slice(startIdx + PAGE_SIZE, startIdx + 2 * PAGE_SIZE)).catch(function () { /* trang kế, tải lại khi mở */ });
 
       if (state.previewModalOpen) {
         const bodyEl = container.querySelector('#mstBasketPreviewBody');
@@ -813,6 +875,7 @@
         render();
         return;
       }
+      if (t.closest('[data-cb-retry]')) { loadCurrentSelectionQuestions(); return; }
       const pageBtn = t.closest('[data-cb-page]');
       if (pageBtn && !pageBtn.disabled) {
         state.page = Math.max(1, parseInt(pageBtn.getAttribute('data-cb-page'), 10) || 1);
@@ -985,11 +1048,6 @@
       .then(function (manifest) {
         state.manifest = manifest;
         state.loading = false;
-        // Pick first grade that has shards if default '2' is empty
-        if (getGradeCount(state.gradeCode) === 0 && Array.isArray(manifest.shards) && manifest.shards.length > 0) {
-          state.gradeCode = normalizeGradeCode(manifest.shards[0].grade);
-          state.band = GRADE_META[state.gradeCode] ? GRADE_META[state.gradeCode].band : 'THPT';
-        }
         return loadCurrentSelectionQuestions();
       })
       .catch(function (err) {
@@ -1013,6 +1071,7 @@
         return parsed;
       },
       destroy: function () {
+        state.destroyed = true;
         if (container._cbCleanup) container._cbCleanup();
       }
     };
@@ -1021,7 +1080,9 @@
   return {
     mount: mount,
     fetchManifest: fetchManifest,
-    fetchShard: fetchShard,
+    loadChapter: loadChapter,
+    loadBodies: loadBodies,
+    isLoaded: isLoaded,
     exportQuestionsToTex: exportQuestionsToTex,
     assembleExamPayload: assembleExamPayload
   };

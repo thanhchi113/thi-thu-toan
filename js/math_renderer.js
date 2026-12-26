@@ -38,157 +38,10 @@
       .replace(/'/g, '&#39;');
   }
 
-  function isEscaped(str, pos) {
-    let bs = 0;
-    for (let k = pos - 1; k >= 0 && str[k] === '\\'; k--) bs++;
-    return (bs % 2) === 1;
-  }
-
-  function extractBraceGroups(str, startIdx, maxGroups) {
-    const limit = typeof maxGroups === 'number' ? maxGroups : 2;
-    const groups = [];
-    let optArg = '';
-    let i = startIdx;
-    const n = str.length;
-
-    while (i < n && groups.length < limit) {
-      while (i < n && /\s/.test(str[i])) i++;
-      if (groups.length === 0 && str[i] === '[') {
-        let bDepth = 1;
-        const optStart = i + 1;
-        i++;
-        while (i < n && bDepth > 0) {
-          if (!isEscaped(str, i)) {
-            if (str[i] === '[') bDepth++;
-            else if (str[i] === ']') bDepth--;
-          }
-          i++;
-        }
-        if (bDepth === 0) optArg = str.slice(optStart, i - 1);
-        while (i < n && /\s/.test(str[i])) i++;
-      }
-      if (str[i] !== '{') break;
-      let depth = 1;
-      const contentStart = i + 1;
-      i++;
-      while (i < n && depth > 0) {
-        if (!isEscaped(str, i)) {
-          if (str[i] === '{') depth++;
-          else if (str[i] === '}') depth--;
-        }
-        i++;
-      }
-      if (depth === 0) {
-        groups.push(str.slice(contentStart, i - 1));
-      } else {
-        break;
-      }
-    }
-    if (typeof document !== 'undefined') {
-    ensureGlobalLightboxListener();
-  }
-
-  return { groups, optArg, endIdx: i };
-  }
-
-  /**
-   * Replace a 1-arg LaTeX command `\cmd{body}` using balanced brace scanning.
-   */
-  function replaceUnaryCommand(str, cmdName, replacer) {
-    const re = new RegExp('\\\\' + cmdName + '(?![a-zA-Z])', 'g');
-    let out = '';
-    let last = 0;
-    let m;
-    while ((m = re.exec(str)) !== null) {
-      const { groups, optArg, endIdx } = extractBraceGroups(str, m.index + m[0].length, 1);
-      if (groups.length === 1) {
-        out += str.slice(last, m.index) + replacer(groups[0], optArg);
-        last = endIdx;
-        re.lastIndex = last;
-      }
-    }
-    out += str.slice(last);
-    return out;
-  }
-
-  /**
-   * Replace a 2-arg LaTeX command `\cmd[opt]{a}{b}` using balanced brace scanning.
-   */
-  function replaceBinaryCommand(str, cmdName, replacer) {
-    const re = new RegExp('\\\\' + cmdName + '(?![a-zA-Z])', 'g');
-    let out = '';
-    let last = 0;
-    let m;
-    while ((m = re.exec(str)) !== null) {
-      const { groups, optArg, endIdx } = extractBraceGroups(str, m.index + m[0].length, 2);
-      if (groups.length === 2) {
-        out += str.slice(last, m.index) + replacer(groups[0], groups[1], optArg);
-        last = endIdx;
-        re.lastIndex = last;
-      }
-    }
-    out += str.slice(last);
-    return out;
-  }
-
-  /**
-   * Normalize Vietnamese ex_test.sty math macros inside LaTeX math expressions.
-   */
-  function normalizeMathMacros(mathTex) {
-    let s = String(mathTex || '');
-    // \heva{...} -> \left\{\begin{aligned}...\end{aligned}\right.
-    s = replaceUnaryCommand(s, 'heva', function (inner) {
-      const body = normalizeMathMacros(inner);
-      return '\\left\\{\\begin{aligned}' + body + '\\end{aligned}\\right.';
-    });
-    // \hoac{...} -> \left[\begin{aligned}...\end{aligned}\right.
-    s = replaceUnaryCommand(s, 'hoac', function (inner) {
-      const body = normalizeMathMacros(inner);
-      return '\\left[\\begin{aligned}' + body + '\\end{aligned}\\right.';
-    });
-    // \vec{...} -> \overrightarrow{...}
-    s = replaceUnaryCommand(s, 'vec', function (inner) {
-      return '\\overrightarrow{' + inner + '}';
-    });
-    // {,} -> , (Vietnamese decimal comma spacing in math mode)
-    s = s.replace(/\{,\}/g, ',');
-    // Common Vietnamese aliases
-    s = s.replace(/\\allowdisplaybreaks\b/g, '');
-    s = s.replace(/\\break\b/g, '');
-    s = s.replace(/\\operatorname\{([^}]+)\}/g, '\\operatorname{$1}');
-    return s;
-  }
-
-  /**
-   * Convert a LaTeX `tabular` body to a clean bordered HTML table.
-   */
-  function convertTabularToHtml(body, figs, opts) {
-    let clean = String(body || '')
-      .replace(/\\(?:hline|toprule|midrule|bottomrule|hdashline)\b/g, '')
-      .replace(/\\cline\{[^{}]*\}/g, '')
-      .trim();
-    const rawRows = clean.split(/\\\\(?:\s*\[[^\]]*\])?/).map(function (r) { return r.trim(); }).filter(Boolean);
-    if (rawRows.length === 0) return '';
-    let html = '<div class="mst-table-wrap"><table class="mst-table"><tbody>';
-    for (let i = 0; i < rawRows.length; i++) {
-      const cells = rawRows[i].split('&');
-      html += '<tr>';
-      for (let j = 0; j < cells.length; j++) {
-        let cell = cells[j].trim();
-        let colspan = 1;
-        const mcMatch = cell.match(/^\\multicolumn\{(\d+)\}\{[^{}]*\}\{([\s\S]*)\}$/);
-        if (mcMatch) {
-          colspan = parseInt(mcMatch[1], 10) || 1;
-          cell = mcMatch[2];
-        }
-        const tag = i === 0 ? 'th' : 'td';
-        const spanAttr = colspan > 1 ? ' colspan="' + colspan + '"' : '';
-        html += '<' + tag + spanAttr + '>' + preprocessLatexToHtml(cell, figs, opts) + '</' + tag + '>';
-      }
-      html += '</tr>';
-    }
-    html += '</tbody></table></div>';
-    return html;
+  // Phần đổi LaTeX sang HTML nằm ở latex_engine.js
+  function engine() {
+    if (root.LatexEngine) return root.LatexEngine;
+    return typeof require === 'function' ? require('./latex_engine.js') : null;
   }
 
   function resolveFigUrl(hash, figs, opts) {
@@ -203,9 +56,12 @@
   function renderFigPlaceholderHtml(hash, figs, opts) {
     const url = resolveFigUrl(hash, figs, opts);
     const safeUrl = escapeHtml(url);
+    const f = (figs && figs[hash]) || {};
+    // Có sẵn kích thước thì trang không bị giật khi hình về
+    const size = f.w && f.h ? ' width="' + Number(f.w) + '" height="' + Number(f.h) + '"' : '';
     return (
       '<figure class="mst-fig-box" data-fig-hash="' + escapeHtml(hash) + '">' +
-        '<img src="' + safeUrl + '" alt="Hình minh họa" loading="lazy" />' +
+        '<img src="' + safeUrl + '" alt="Hình minh họa" loading="lazy" decoding="async"' + size + ' />' +
         '<button type="button" class="mst-fig-zoom" data-mst-zoom-src="' + safeUrl + '" title="Phóng to hình">' +
           '<i class="fa-solid fa-magnifying-glass-plus"></i>' +
         '</button>' +
@@ -226,218 +82,18 @@
     );
   }
 
-  /**
-   * Preprocess Vietnamese `ex_test.sty` LaTeX into clean KaTeX-ready HTML.
-   * Safe against raw `<`/`>` inside math expressions.
-   */
+  /** LaTeX của một đoạn đề → HTML. Công thức được vẽ sau bằng renderMathInElementSafe. */
   function preprocessLatexToHtml(rawTex, figs, opts) {
     if (!rawTex) return '';
-    let s = String(rawTex).normalize('NFC').replace(/\r\n?/g, '\n');
-
-    const htmlTokens = [];
-    const mathTokens = [];
-    function pushHtml(html) {
-      const idx = htmlTokens.length;
-      htmlTokens.push(html);
-      return '\uE000HTML' + idx + '\uE001';
-    }
-    function pushMath(delimOpen, mathBody, delimClose) {
-      const idx = mathTokens.length;
-      mathTokens.push(delimOpen + normalizeMathMacros(mathBody) + delimClose);
-      return '\uE000MATH' + idx + '\uE001';
-    }
-
-    // 1. Handle `\immini[opt]{left}{right}` recursively before math/text tokenization
-    s = replaceBinaryCommand(s, 'immini', function (left, right) {
-      const leftHtml = preprocessLatexToHtml(left, figs, opts);
-      const rightHtml = preprocessLatexToHtml(right, figs, opts);
-      return pushHtml(
-        '<div class="mst-immini">' +
-          '<div class="mst-immini-text">' + leftHtml + '</div>' +
-          '<div class="mst-immini-fig">' + rightHtml + '</div>' +
-        '</div>'
-      );
+    return engine().toHtml(rawTex, {
+      fig: function (hash) { return renderFigPlaceholderHtml(hash, figs, opts); },
+      tikz: function () { return renderTikzFallbackHtml(opts); }
     });
-
-    // 2. Replace `[[FIG:<hash>]]` and `\cbfig{<hash>}` with figure boxes
-    s = s.replace(/\[\[FIG:([a-zA-Z0-9_-]+)\]\]/g, function (_, hash) {
-      return pushHtml(renderFigPlaceholderHtml(hash, figs, opts));
-    });
-    s = s.replace(/\\cbfig\{([a-zA-Z0-9_-]+)\}/g, function (_, hash) {
-      return pushHtml(renderFigPlaceholderHtml(hash, figs, opts));
-    });
-
-    // 3. Replace raw `\begin{tikzpicture}...\end{tikzpicture}` with clean fallback pill
-    s = s.replace(/\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/gi, function () {
-      return pushHtml(renderTikzFallbackHtml(opts));
-    });
-
-    // 4. Handle `\begin{tabular}{cols}...\end{tabular}`
-    s = s.replace(/\\begin\{tabular\}(?:\[[^\]]*\])?\{[^{}]*\}([\s\S]*?)\\end\{tabular\}/gi, function (_, body) {
-      return pushHtml(convertTabularToHtml(body, figs, opts));
-    });
-
-    // 5. Handle `\begin{center}...\end{center}`
-    s = s.replace(/\\begin\{center\}([\s\S]*?)\\end\{center\}/gi, function (_, body) {
-      return pushHtml('<div class="mst-center">' + preprocessLatexToHtml(body, figs, opts) + '</div>');
-    });
-
-    // 6. Handle `\begin{itemchoice}...\end{itemchoice}`
-    s = s.replace(/\\begin\{itemchoice\}([\s\S]*?)\\end\{itemchoice\}/gi, function (_, body) {
-      const parts = body.split(/\\itemch(?![a-zA-Z])/).map(function (x) { return x.trim(); }).filter(Boolean);
-      const itemsHtml = parts.map(function (item, idx) {
-        const label = SUB_KEYS[idx] ? SUB_KEYS[idx] + ')' : (idx + 1) + ')';
-        return '<li><span class="mst-itemch-label">' + label + '</span><div class="mst-itemch-body">' +
-          preprocessLatexToHtml(item, figs, opts) + '</div></li>';
-      }).join('');
-      return pushHtml('<ol class="mst-itemchoice">' + itemsHtml + '</ol>');
-    });
-
-    // 7. Handle `\begin{enumEX}{n}...\end{enumEX}`
-    s = s.replace(/\\begin\{enumEX\}(?:\[[^\]]*\])?\{(\d+)\}([\s\S]*?)\\end\{enumEX\}/gi, function (_, cols, body) {
-      const parts = body.split(/\\item(?![a-zA-Z])/).map(function (x) { return x.trim(); }).filter(Boolean);
-      const itemsHtml = parts.map(function (item) {
-        return '<li>' + preprocessLatexToHtml(item, figs, opts) + '</li>';
-      }).join('');
-      return pushHtml('<ol class="mst-enumex mst-enumex-cols-' + cols + '">' + itemsHtml + '</ol>');
-    });
-
-    // 8. Handle `\begin{itemize}...\end{itemize}` and `\begin{enumerate}...\end{enumerate}`
-    s = s.replace(/\\begin\{(itemize|enumerate)\}(?:\[[^\]]*\])?([\s\S]*?)\\end\{\1\}/gi, function (_, env, body) {
-      const tag = env.toLowerCase() === 'enumerate' ? 'ol' : 'ul';
-      const parts = body.split(/\\item(?![a-zA-Z])(?:\s*\[[^\]]*\])?/).map(function (x) { return x.trim(); }).filter(Boolean);
-      const itemsHtml = parts.map(function (item) {
-        return '<li>' + preprocessLatexToHtml(item, figs, opts) + '</li>';
-      }).join('');
-      return pushHtml('<' + tag + ' class="mst-list">' + itemsHtml + '</' + tag + '>');
-    });
-
-    // 9. Handle top-level display math environments (`align*`, `align`, `eqnarray*`, `eqnarray`, `gather*`, `equation*`)
-    s = s.replace(/\\begin\{(align\*?|eqnarray\*?|gather\*?|equation\*?)\}([\s\S]*?)\\end\{\1\}/gi, function (_, env, body) {
-      const low = env.toLowerCase();
-      const cleanedBody = low.indexOf('eqnarray') === 0
-        ? body.replace(/&\s*=\s*&/g, '&=')
-        : body;
-      return pushMath('$$', '\\begin{aligned}' + cleanedBody + '\\end{aligned}', '$$');
-    });
-
-    // 10. Protect `$$...$$`, `\[...\]`, `\(...\)`, and `$...$` math spans (including multi-line `$...$`)
-    s = s.replace(/\$\$([\s\S]*?)\$\$/g, function (_, body) {
-      return pushMath('$$', body, '$$');
-    });
-    s = s.replace(/\\\[([\s\S]*?)\\\]/g, function (_, body) {
-      return pushMath('$$', body, '$$');
-    });
-    s = s.replace(/\\\(([\s\S]*?)\\\)/g, function (_, body) {
-      return pushMath('$', body, '$');
-    });
-    // Scan unescaped `$ ... $` spans (supports multi-line `\heva`/`\hoac`/`aligned` inside `$...$`)
-    (function () {
-      let out = '';
-      let i = 0;
-      const n = s.length;
-      while (i < n) {
-        if (s[i] === '$' && !isEscaped(s, i)) {
-          let j = i + 1;
-          while (j < n) {
-            if (s[j] === '$' && !isEscaped(s, j)) break;
-            j++;
-          }
-          if (j < n && j > i + 1) {
-            const inner = s.slice(i + 1, j).replace(/[ \t]*\n[ \t]*/g, ' ').trim();
-            out += pushMath('$', inner, '$');
-            i = j + 1;
-            continue;
-          }
-        }
-        out += s[i];
-        i++;
-      }
-      s = out;
-    })();
-
-    // 11. Convert text-mode formatting commands before escaping plain text
-    s = replaceUnaryCommand(s, 'textbf', function (inner) {
-      return pushHtml('<strong>' + preprocessLatexToHtml(inner, figs, opts) + '</strong>');
-    });
-    s = replaceUnaryCommand(s, 'textit', function (inner) {
-      return pushHtml('<em>' + preprocessLatexToHtml(inner, figs, opts) + '</em>');
-    });
-    s = replaceUnaryCommand(s, 'emph', function (inner) {
-      return pushHtml('<em>' + preprocessLatexToHtml(inner, figs, opts) + '</em>');
-    });
-    s = replaceUnaryCommand(s, 'underline', function (inner) {
-      return pushHtml('<u>' + preprocessLatexToHtml(inner, figs, opts) + '</u>');
-    });
-    s = replaceUnaryCommand(s, 'textsc', function (inner) {
-      return pushHtml('<span class="mst-smallcaps">' + preprocessLatexToHtml(inner, figs, opts) + '</span>');
-    });
-    s = replaceUnaryCommand(s, 'textcolor', function (color) {
-      return ''; // fallback if unmatched 2nd arg; handled below
-    });
-
-    // Smart quotes & common LaTeX punctuation in text mode
-    s = s
-      .replace(/\\lq\s*\\lq\s*/g, '“')
-      .replace(/\\rq\s*\\rq\s*/g, '”')
-      .replace(/``/g, '“')
-      .replace(/''/g, '”')
-      .replace(/\\noindent\b/g, '')
-      .replace(/\\centering\b/g, '')
-      .replace(/\\hfill\b/g, ' ')
-      .replace(/\\(?:hspace|vspace)\*?\{[^{}]*\}/g, ' ')
-      .replace(/\\%/g, '%')
-      .replace(/\\&/g, '&')
-      .replace(/\\_/g, '_')
-      .replace(/\\#/g, '#')
-      .replace(/~/g, '\u00A0');
-
-    // Line breaks outside math: `\\` or `\\[4pt]` or `\newline`
-    s = s.replace(/\\\\(?:\s*\[[^\]]*\])?/g, function () { return pushHtml('<br>'); });
-    s = s.replace(/\\newline\b/g, function () { return pushHtml('<br>'); });
-    s = s.replace(/\n{2,}/g, function () { return pushHtml('<br>'); });
-
-    // Escape remaining plain text so `<` / `>` never corrupt HTML
-    s = escapeHtml(s);
-
-    // Restore math tokens (HTML-escaped so `$x<y$` is safe in HTML and decoded by KaTeX auto-render)
-    s = s.replace(/\uE000MATH(\d+)\uE001/g, function (_, idx) {
-      return escapeHtml(mathTokens[Number(idx)] || '');
-    });
-
-    // Restore HTML tokens
-    s = s.replace(/\uE000HTML(\d+)\uE001/g, function (_, idx) {
-      return htmlTokens[Number(idx)] || '';
-    });
-
-    return s.trim();
   }
 
-  /**
-   * Safely invoke KaTeX auto-render on a DOM element.
-   */
   function renderMathInElementSafe(el) {
     ensureGlobalLightboxListener();
-    if (!el || typeof root.renderMathInElement !== 'function') return false;
-    try {
-      root.renderMathInElement(el, {
-        delimiters: [
-          { left: '$$', right: '$$', display: true },
-          { left: '\\[', right: '\\]', display: true },
-          { left: '$', right: '$', display: false },
-          { left: '\\(', right: '\\)', display: false }
-        ],
-        throwOnError: false,
-        strict: false,
-        trust: false
-      });
-      return true;
-    } catch (e) {
-      if (typeof console !== 'undefined' && console.warn) {
-        console.warn('[MathRenderer] KaTeX render warning:', e);
-      }
-      return false;
-    }
+    return Boolean(el) && engine().typeset(el);
   }
 
   /**
@@ -1003,7 +659,6 @@
 
   return {
     preprocessLatexToHtml: preprocessLatexToHtml,
-    normalizeMathMacros: normalizeMathMacros,
     renderMathInElementSafe: renderMathInElementSafe,
     openFigureLightbox: openFigureLightbox,
     renderQuestionCardHtml: renderQuestionCardHtml,
