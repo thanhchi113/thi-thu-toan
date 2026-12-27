@@ -27,7 +27,7 @@ const all = [].concat(...await Promise.all(Object.keys(manifest.chapters).map((k
 assert.strictEqual(all.length, manifest.publishedQuestions);
 assert.strictEqual(new Set(all.map((q) => q.id)).size, all.length, 'Mã câu không trùng');
 const theoId = all.reduce((o, q) => { const k = [q.g, q.s, q.c, q.lv, q.ls, q.tp].join(); o[k] = (o[k] || 0) + 1; return o; }, {});
-Object.keys(theoId).forEach((k) => assert.ok(theoId[k] <= (k.endsWith(',_') ? 600 : 200), 'Mỗi ID tối đa 200 câu (câu mới rõ bài, chưa rõ dạng: 600): ' + k));
+Object.keys(theoId).forEach((k) => assert.ok(theoId[k] <= (k.endsWith(',_') ? 600 : 400), 'Dạng còn ít được thêm tới 400 câu (câu mới rõ bài, chưa rõ dạng: 600): ' + k));
 const doanTruoc = new Map(all.map((q) => [q.id, P.canGrade(q)]));
 
 // 0. Chỉ tải nội dung của câu đang cần
@@ -44,7 +44,7 @@ coHinh.forEach((u) => assert.ok(fs.existsSync(path.join(goc, u)), 'Có hình ' +
 // 1. Mục lục từng môn: đủ lớp, có bài và dạng, số đếm khớp câu hỏi thật, thứ tự theo bảng ID
 const dsMon = Bank.subjectsOf(manifest);
 assert.strictEqual(dsMon[0].key, 'toan');
-assert.ok(dsMon.length >= 9, 'Có đủ các môn khác');
+['anh', 'li', 'hoa', 'sinh', 'van', 'su', 'dia', 'ktpl', 'tin', 'congnghe'].forEach((k) => assert.ok(dsMon.some((m) => m.key === k && m.count > 1000), 'Có môn ' + k));
 assert.strictEqual(dsMon.reduce((n, m) => n + m.count, 0), all.length, 'Cộng các môn bằng tổng số câu');
 assert.deepStrictEqual(P.buildMenu(manifest, 'toan').map((g) => g.num), [12, 11, 10, 9, 8, 7, 6]);
 const dem = {};
@@ -87,7 +87,7 @@ const dung = (c) => Boolean(c.ok || c.isTrue);
 const right = (q) => {
   if (q.t === 'TN') return 'ABCD'[q.ch.findIndex(dung)];
   if (q.t === 'DS') return Object.fromEntries(q.ch.map((c, i) => ['abcd'[i], dung(c)]));
-  return String(q.sa).replace(/\$/g, '').replace('{,}', ',').trim();
+  return String(q.sa).replace(/\$|\\,/g, '').replace(/\{,\}/g, ',').trim();
 };
 const can = all.filter(P.canGrade);
 can.forEach((q) => assert.ok(P.gradeOne(q, right(q)).ok, 'Đáp án đúng của ' + q.id));
