@@ -396,6 +396,20 @@ function taoMayChuGia(options) {
     });
   }
 
+  // Phần "Nội dung web" người chưa đăng nhập được thấy, giống kt_public trên máy chủ
+  function publicContent(nd) {
+    const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+    const out = {};
+    ['v', 'capNhat'].forEach((k) => { if (nd[k] != null) out[k] = nd[k]; });
+    ['thuongHieu', 'trangVao', 'lienHe'].forEach((k) => { if (isObj(nd[k])) out[k] = nd[k]; });
+    if (Array.isArray(nd.menu)) out.menu = nd.menu.filter((m) => isObj(m) && m.hien !== false);
+    out.thongBao = list(nd.thongBao)
+      .filter((t) => isObj(t) && t.hien !== false && (t.cho === 'khach' || (t.cho === 'tatca' && !list(t.khoi).length && !list(t.lop).length)))
+      .filter((t) => (!t.tu || t.tu <= today) && (!t.den || t.den >= today))
+      .map(({ khoi, lop, ...rest }) => rest);
+    return dropPasswords(out);
+  }
+
   // --- CÁC HÀM (mục 3) ---
   const rpc = {
     kt_public() {
@@ -419,7 +433,8 @@ function taoMayChuGia(options) {
           requireStudentLoginForDocs: cfg.requireStudentLoginForDocs !== false,
           curriculumGradeAccess: access,
           warnOnExitExam: cfg.warnOnExitExam,
-          warnOnScreenshot: cfg.warnOnScreenshot
+          warnOnScreenshot: cfg.warnOnScreenshot,
+          ...(isObj(cfg.noiDungWeb) ? { noiDungWeb: publicContent(cfg.noiDungWeb) } : {})
         },
         homeworks: cfg.requireStudentLoginForDocs !== false ? [] : open
           .filter((hw) => (access[Number(hw.grade || 12)] || {}).allowPublic && (hw.allowedAll || hw.accessType === 'all' || hw.accessType === 'grade'))

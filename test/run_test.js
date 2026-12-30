@@ -1768,7 +1768,7 @@ async function dongMayChu() {
   const appJsLatest = fs.readFileSync(path.join(__dirname, '..', 'js', 'app.js'), 'utf8');
 
   assert.ok(/screens\s*:\s*\{\s*xs\s*:\s*['"]375px['"]/.test(indexHtmlSrc), 'index.html must define Tailwind xs: 375px breakpoint');
-  assert.ok(swSrc.includes("khao-thi-toan-shell-v44"), 'sw.js must bump shell cache to v44');
+  assert.ok(swSrc.includes("khao-thi-toan-shell-v45"), 'sw.js must bump shell cache to v45');
   assert.ok(cssSrc.includes('max-width: calc(100vw - 1rem)') && cssSrc.includes('max-width: min(100%, calc(100vw - 1.5rem))'), 'app.css must constrain popovers and modals within mobile viewport');
   assert.ok(cssSrc.includes(':where([id$="Modal"].fixed.inset-0:not(#previewPdfModal), #appSystemDialog.fixed.inset-0) > div'), 'app.css must use zero-specificity :where() fallback so desktop .max-w-* classes on modals are never overridden');
   assert.ok(cssSrc.includes('max-height: calc(100dvh'), 'app.css must constrain modal card height within viewport');
@@ -2488,15 +2488,15 @@ async function dongMayChu() {
   const html36 = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 
   // 36.1 Kiểm tra sw.js: shell v40, precache no-cache, skipWaiting(), clients.claim()
-  assert.ok(sw36.includes("khao-thi-toan-shell-v44"), 'sw.js must use khao-thi-toan-shell-v44');
+  assert.ok(sw36.includes("khao-thi-toan-shell-v45"), 'sw.js must use khao-thi-toan-shell-v45');
   assert.ok(/new\s+Request\([^)]*cache\s*:\s*['"]no-cache['"]/.test(sw36), 'sw.js install precache must use new Request(..., { cache: "no-cache" })');
   assert.ok(sw36.includes('self.skipWaiting()'), 'sw.js must call self.skipWaiting()');
   assert.ok(sw36.includes('self.clients.claim()'), 'sw.js must call self.clients.claim()');
 
   // 36.2 Kiểm tra index.html cache-bust: các tệp vừa đổi phải có số phiên bản mới
-  assert.ok(html36.includes('css/app.css?v=20261230a'), 'index.html must load css/app.css?v=20261230a');
+  assert.ok(html36.includes('css/app.css?v=20261230b'), 'index.html must load css/app.css?v=20261230b');
   ['noi_dung', 'sua_cau', 'chibank_view', 'practice_view', 'app'].forEach(f => {
-    assert.ok(html36.includes(`js/${f}.js?v=20261230a`), `index.html must load js/${f}.js?v=20261230a`);
+    assert.ok(html36.includes(`js/${f}.js?v=20261230b`), `index.html must load js/${f}.js?v=20261230b`);
   });
   ['seed_data', 'kt_api', 'kt_accounts'].forEach(f => {
     assert.ok(html36.includes(`js/${f}.js?v=20261225b`), `index.html must load js/${f}.js?v=20261225b`);

@@ -600,6 +600,14 @@ async function testServer() {
     equal('mở tự do: chỉ khối công khai', ids(open), ['TL-12']);
     check('mở tự do: không lộ đáp án, danh sách học sinh', ['solutionPdfUrl', 'part1', 'isAnswerPdf', 'allowedStudents'].every((k) => withoutKey(open, k)) && open[0].pdfVariants.length === 1);
     check('không lộ tên học sinh, giáo viên', !/HS90|Thử|GVTHU/.test(JSON.stringify(mc.goi('kt_public'))));
+    check('chưa có nội dung web thì không trả khóa này', !('noiDungWeb' in mc.goi('kt_public').settings));
+    mc.db.state.settings.noiDungWeb = {
+      v: 1, thuongHieu: { tenLop: 'Lớp bịa' }, trang: [{ id: 'KIN' }], lienKet: [{ id: 'KIN' }], muc: [{ key: 'KIN' }], luyenTap: { an: ['KIN'] },
+      thongBao: [{ id: 't1', cho: 'tatca', khoi: [], lop: [] }, { id: 't2', cho: 'khach' }, { id: 'KIN', cho: 'hocsinh' }, { id: 'KIN', cho: 'tatca', khoi: [12] }, { id: 'KIN', cho: 'khach', den: '2020-01-01' }]
+    };
+    const nd = mc.goi('kt_public').settings.noiDungWeb;
+    equal('nội dung web: chỉ thông báo chung', ids(nd.thongBao), ['t1', 't2']);
+    check('nội dung web: không lộ phần riêng', !/KIN|"trang"|"muc"/.test(JSON.stringify(nd)) && nd.thuongHieu.tenLop === 'Lớp bịa');
   });
 
   await section('Luật: chống dò mật khẩu', async () => {

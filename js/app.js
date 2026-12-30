@@ -2978,9 +2978,13 @@ const App = {
       }
       this._publicInfoAt = Date.now();
       this.state.publicInfo = { counts: r.counts || {}, updatedAt: Number(r.updatedAt || 0) };
+      const ndTruoc = JSON.stringify(this.noiDungWeb());
       this.state.settings = { ...this.getDefaultSettings(), ...(r.settings || {}) };
+      const ndMoi = r.settings && r.settings.noiDungWeb;
+      // Máy chủ chỉ gửi phần công khai; phần còn lại giữ theo bản đã lưu trên máy để lúc đăng nhập không nháy
+      if (ndMoi && typeof ndMoi === 'object') this.state.settings.noiDungWeb = { ...(this.docBanSaoNoiDung() || {}), ...ndMoi };
       this.state.homeworks = (Array.isArray(r.homeworks) ? r.homeworks : []).filter(h => h && h.id).map(h => this.normalizeHomeworkRecord({ ...h }));
-      // Không vẽ lại màn hình đăng nhập kẻo xoá mất chữ đang gõ; kho phiếu công khai đọc dữ liệu mới khi mở
+      if (JSON.stringify(this.noiDungWeb()) !== ndTruoc) this.capNhatTrangVao();
       if (manual) this.notify('Đã cập nhật dữ liệu mới nhất.', 'success', 'Đồng bộ dữ liệu hoàn tất');
       return true;
     })().finally(() => { this._publicInfoPromise = null; });
@@ -5099,7 +5103,7 @@ const App = {
         </header>
 
         <main class="w-full max-w-[1180px] mx-auto px-3.5 sm:px-6 pt-4 sm:pt-7 pb-8 flex-1">
-          ${thongBao.length ? `<div class="mb-4">${NoiDung.thongBaoHtml(thongBao)}</div>` : ''}
+          <div id="thongBaoTrangVao" class="mb-4 empty:hidden">${NoiDung.thongBaoHtml(thongBao)}</div>
           <div class="lg:hidden mb-4">
             ${vao.nhan ? `<span class="ltac-eyebrow">${esc(vao.nhan)}</span>` : ''}
             <h1 class="mt-1.5 text-2xl xs:text-3xl font-extrabold tracking-tight text-slate-900 font-serif leading-[1.12]">${tieuDe}</h1>
@@ -8920,6 +8924,17 @@ const App = {
       NoiDung.dat(tho);
     }
     return NoiDung.lay();
+  },
+
+  // Nội dung giáo viên sửa vừa về tới trang đăng nhập. Đang gõ dở thì chỉ thay phần thông báo, kẻo mất chữ
+  capNhatTrangVao() {
+    const khung = typeof document !== 'undefined' && document.getElementById('app');
+    const oThongBao = document.getElementById('thongBaoTrangVao');
+    if (this.state.currentUser || !khung || !oThongBao) return;
+    const dangGo = Array.from(khung.querySelectorAll('input')).some(o => o.value || o === document.activeElement);
+    if (!dangGo) return this.render();
+    oThongBao.innerHTML = NoiDung.thongBaoHtml(NoiDung.thongBao({ vaiTro: 'khach' }));
+    this.veCongThucTrangRieng(oThongBao);
   },
 
   docBanSaoNoiDung() {
