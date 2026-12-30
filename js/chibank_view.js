@@ -43,6 +43,10 @@
 
   const _manifestCache = new Map();
   const _fileCache = new Map();
+  const _nho = new Map(); // trạng thái màn hình giáo viên giữa các lần vẽ lại trang
+  let _song = null;       // màn hình đang hiện, để hộp sửa câu báo về sau khi lưu
+  let _dangGhi = false;
+  const NGUON = [['', 'Tất cả'], ['sua', 'Đã sửa'], ['an', 'Đã ẩn'], ['them', 'Câu của tôi']];
   const SEARCH_MAX = 3000; // tìm theo nội dung phải tải hết câu trong mục, nên giới hạn
 
   function esc(str) {
@@ -70,13 +74,149 @@
     return idx >= 0 ? manifestUrl.slice(0, idx) : '.';
   }
 
-  async function fetchManifest(manifestUrl) {
+  async function manifestGoc(manifestUrl) {
     if (_manifestCache.has(manifestUrl)) return _manifestCache.get(manifestUrl);
     const res = await fetch(manifestUrl, { cache: 'no-cache' });
     if (!res.ok) throw new Error('Không tải được manifest Chi-Bank (' + res.status + ')');
     const data = await res.json();
     _manifestCache.set(manifestUrl, data);
     return data;
+  }
+
+  // ---------- Phần giáo viên sửa, ẩn, thêm (js/sua_cau.js) ----------
+  // Luôn phủ lên bản chép, dữ liệu gốc trong bộ nhớ đệm giữ nguyên nên bỏ sửa là về như cũ.
+
+  function sua() { return root.SuaCau && typeof root.SuaCau.phien === 'function' ? root.SuaCau : null; }
+
+  let _phu = null;
+  /** Bản phủ của dữ liệu sửa hiện tại, null khi chưa sửa gì */
+  function phu() {
+    const S = sua();
+    if (!S || S.rong()) return null;
+    if (!_phu || _phu.phien !== S.phien()) _phu = { phien: S.phien(), S: S, dl: S.xem(), an: new Set(S.xem().an), nho: new Map() };
+    return _phu;
+  }
+
+  function nhoLai(p, khoa, lam) {
+    if (!p.nho.has(khoa)) {
+      const v = lam();
+      p.nho.set(khoa, v);
+      if (v && v.catch) v.catch(function () { p.nho.delete(khoa); });
+    }
+    return p.nho.get(khoa);
+  }
+
+  /** Mục lục kho, số đếm đã trừ câu ẩn và cộng câu giáo viên thêm */
+  async function fetchManifest(manifestUrl) {
+    const goc = await manifestGoc(manifestUrl);
+    const p = phu();
+    return p ? nhoLai(p, 'm:' + manifestUrl, function () { return demLai(p, goc, resolveBaseDir(manifestUrl)); }) : goc;
+  }
+
+  async function demLai(p, goc, baseDir) {
+    if (!p.an.size && !p.dl.them.length) return goc;
+    const m = JSON.parse(JSON.stringify(goc));
+    const cong = function (cho, n) {
+      const v = cho.split('-');
+      if (!m.chapters || m.chapters[v[0]] == null) return;
+      const mon = subjectsOf(m).find(function (x) { const g = x.tree[v[0][0]]; return g && g.subjects[v[0][1]] && g.subjects[v[0][1]].chapters[v[0]]; });
+      if (!mon) return;
+      const g = mon.tree[v[0][0]], ph = g.subjects[v[0][1]], ch = ph.chapters[v[0]], ls = (ch.lessons || {})[v[1]], tp = ls && (ls.topics || {})[v[2]];
+      const dongMon = (m.mon || []).find(function (x) { return x.key === mon.key; });
+      [g, ph, ch, ls, tp, dongMon].forEach(function (x) { if (x) x.count = Math.max(0, (x.count || 0) + n); });
+      m.chapters[v[0]] = Math.max(0, m.chapters[v[0]] + n);
+      m.publishedQuestions = Math.max(0, (m.publishedQuestions || 0) + n);
+    };
+    const cho = await choCua(p, baseDir, goc, p.dl.an.filter(function (id) { return id.slice(0, 3) === 'cb_'; }));
+    cho.forEach(function (c) { cong(c, -1); });
+    p.dl.them.forEach(function (t) { if (!p.an.has(t.id)) cong(t.g + t.s + t.c + '-' + t.ls + '-' + t.tp, 1); });
+    return m;
+  }
+
+  const _cho = new Map();
+  /** Chỗ của từng câu trong mục lục. Dữ liệu sửa thường ghi sẵn (vt); thiếu thì mới dò các chương. */
+  async function choCua(p, baseDir, manifest, ids) {
+    const r = new Map(), thieu = [];
+    ids.forEach(function (id) {
+      const c = p.dl.vt[id] || _cho.get(baseDir + manifest.iv + id);
+      if (c) r.set(id, c);
+      else if (c !== '') thieu.push(id);
+    });
+    if (thieu.length) {
+      try { (await doChuong(baseDir, manifest, thieu)).forEach(function (c, id) { r.set(id, c); }); } catch (_) { /* mất mạng: số đếm chưa trừ được, danh sách vẫn đúng */ }
+    }
+    return r;
+  }
+
+  async function doChuong(baseDir, manifest, ids) {
+    const can = new Set(ids), r = new Map(), keys = Object.keys(manifest.chapters || {});
+    let i = 0;
+    const tho = async function () {
+      while (i < keys.length && can.size) {
+        (await loadChapterGoc(baseDir, manifest, keys[i++])).forEach(function (q) { if (can.delete(q.id)) r.set(q.id, q.g + q.s + q.c + '-' + q.ls + '-' + q.tp); });
+      }
+    };
+    await Promise.all([1, 2, 3, 4, 5, 6].map(tho));
+    ids.forEach(function (id) { _cho.set(baseDir + manifest.iv + id, r.get(id) || ''); });
+    return r;
+  }
+
+  /** Bản chép của một câu trong mục lục, mang theo bản sửa để áp khi nội dung về */
+  function banPhu(p, q) {
+    const b = p.dl.sua[q.id];
+    return b ? nhoLai(p, 'b:' + q.id, function () {
+      const c = Object.assign({}, q);
+      Object.defineProperty(c, '_at', { value: q._at });
+      Object.defineProperty(c, '_sua', { value: b });
+      Object.defineProperty(c, '_goc', { value: q });
+      return isLoaded(c) ? apBanSua(p.S, c) : p.S.apMuc(c, b);
+    }) : q;
+  }
+
+  function apBanSua(S, q) {
+    if (q._sua.dau && q._sua.dau !== S.dauCua(q)) Object.defineProperty(q, '_gocDoi', { value: true });
+    return S.apDung(q, q._sua);
+  }
+
+  function cauThem(p, t) { return nhoLai(p, 'b:' + t.id, function () { return p.S.dungCau(t); }); }
+
+  /** Câu của giáo viên đứng đầu dạng của nó; dạng chưa có câu nào thì đứng cuối bài, cuối chương */
+  function phuChuong(p, key, list) {
+    const them = p.dl.them.filter(function (t) { return t.g + t.s + t.c === key && !p.an.has(t.id); });
+    if (!them.length && !list.some(function (q) { return p.an.has(q.id) || p.dl.sua[q.id]; })) return list;
+    const r = list.filter(function (q) { return !p.an.has(q.id); }).map(function (q) { return banPhu(p, q); });
+    them.forEach(function (t) {
+      let at = r.findIndex(function (q) { return q.ls === t.ls && q.tp === t.tp; });
+      if (at < 0) { for (let i = r.length - 1; i >= 0 && at < 0; i--) if (r[i].ls === t.ls) at = i + 1; }
+      r.splice(at < 0 ? r.length : at, 0, cauThem(p, t));
+    });
+    return r;
+  }
+
+  /** Tìm câu theo mã ở mọi môn, kể cả câu đang ẩn. Trả đúng thứ tự mã đưa vào, câu không còn trong kho thì bỏ qua. */
+  async function timCau(baseDir, manifest, ids) {
+    const p = phu(), r = new Map();
+    const kho = ids.filter(function (id) { return id.slice(0, 3) === 'cb_'; });
+    if (p) p.dl.them.forEach(function (t) { if (ids.indexOf(t.id) >= 0) r.set(t.id, cauThem(p, t)); });
+    const lay = async function (cho) {
+      const theo = new Map();
+      cho.forEach(function (c, id) { const k = c.split('-')[0]; if (!theo.has(k)) theo.set(k, new Set()); theo.get(k).add(id); });
+      const keys = Array.from(theo.keys()).filter(function (k) { return manifest.chapters[k] != null; });
+      let i = 0;
+      await Promise.all([1, 2, 3, 4, 5, 6].map(async function () {
+        while (i < keys.length) {
+          const k = keys[i++];
+          (await loadChapterGoc(baseDir, manifest, k)).forEach(function (q) { if (theo.get(k).has(q.id)) r.set(q.id, p ? banPhu(p, q) : q); });
+        }
+      }));
+    };
+    const biet = new Map();
+    kho.forEach(function (id) { const c = p && p.dl.vt[id]; if (c) biet.set(id, c); });
+    await lay(biet);
+    // Chưa ghi chỗ, hoặc câu đã được dời sang chương khác ở bản kho mới
+    const thieu = kho.filter(function (id) { return !r.has(id); });
+    if (thieu.length) await lay(await doChuong(baseDir, manifest, thieu));
+    return ids.map(function (id) { return r.get(id); }).filter(Boolean);
   }
 
   // ---------- Kho câu hỏi (bank/v2, do cloud/xuat_luyen_tap.mjs tạo) ----------
@@ -95,8 +235,14 @@
     return _fileCache.get(url);
   }
 
-  /** Danh sách câu của một chương, chưa có nội dung. Cùng một chương luôn trả cùng một mảng. */
+  /** Danh sách câu của một chương, chưa có nội dung. Cùng một chương (và cùng dữ liệu sửa) luôn trả cùng một mảng. */
   function loadChapter(baseDir, manifest, key) {
+    const goc = loadChapterGoc(baseDir, manifest, key);
+    const p = phu();
+    return p ? nhoLai(p, 'c:' + baseDir + (manifest.iv || manifest.ver) + key, function () { return goc.then(function (l) { return phuChuong(p, key, l); }); }) : goc;
+  }
+
+  function loadChapterGoc(baseDir, manifest, key) {
     const url = baseDir + '/i/' + key + '.json?v=' + (manifest.iv || manifest.ver);
     const memo = 'stubs:' + url;
     if (!_fileCache.has(memo)) {
@@ -160,15 +306,17 @@
     return _fileCache.get(memo);
   }
 
-  /** Câu hỏi của một đề, đã có đủ nội dung. Mã câu giống mã ở phần luyện theo bài nên dùng chung kết quả đã làm. */
+  /** Câu hỏi của một đề, đã có đủ nội dung, bỏ câu bị ẩn. Mã câu giống mã ở phần luyện theo bài nên dùng chung kết quả đã làm. */
   async function loadPaper(baseDir, paper) {
-    return (await fetchJson(baseDir + '/d/' + paper.id + '.json?v=' + paper.v)).map(function (b) {
+    const cac = (await fetchJson(baseDir + '/d/' + paper.id + '.json?v=' + paper.v)).map(function (b) {
       const m = /^(.)(.)(.)\.(.+)$/.exec(b.b || '') || [];
       return fillBody({
         id: 'cb_' + b.id, id6: '', g: m[1] || '', s: m[2] || '', c: m[3] || '', ls: m[4] || '', tp: b.tp || '_',
         lv: b.lv, t: b.t, hasTikz: Boolean(b.figs)
       }, b, baseDir);
     });
+    const p = phu();
+    return p ? cac.filter(function (q) { return !p.an.has(q.id); }).map(function (q) { return p.dl.sua[q.id] ? p.S.apDung(q, p.dl.sua[q.id]) : q; }) : cac;
   }
 
   /** Tải nội dung cho các câu còn thiếu, ghi thẳng vào từng câu */
@@ -193,6 +341,7 @@
           if (!b) throw new Error('Thiếu nội dung câu ' + q.id);
           q.id6 = b.id6;
           fillBody(q, b, q._at.base);
+          if (q._sua && sua()) apBanSua(sua(), q);
         });
       }
     }
@@ -205,6 +354,7 @@
       const h = a || b;
       const f = figs && figs[h];
       const url = (f && (f.url || (typeof f === 'string' && f))) || ('bank/figs/' + h + '.svg');
+      if (/^data:/.test(url)) return '\\texttt{[Hình chèn trên web]}';
       return '\\texttt{[Hình: ' + (typeof location !== 'undefined' ? new URL(url, location.href).href : url).replace(/_/g, '\\_') + ']}';
     });
   }
@@ -352,6 +502,7 @@
    * @param {boolean} [opts.showSolutionsDefault=false]
    * @param {function} [opts.onPublishExam]  Called with assembledExam when user clicks "Đẩy lên Đề thi"
    * @param {function} [opts.onOpenPdf]
+   * @param {{luu: function, baoTin: function, hoi: function}} [opts.suaCau]  Có thì hiện công cụ sửa, ẩn, thêm câu
    */
   function mount(container, opts) {
     if (!container) return null;
@@ -360,8 +511,12 @@
     const baseDir = resolveBaseDir(manifestUrl);
     const figBaseUrl = o.figBaseUrl || (baseDir + '/figs');
     const allowBasket = o.allowBasket !== false;
+    const coSua = Boolean(o.suaCau && typeof o.suaCau.luu === 'function' && sua());
 
-    const state = {
+    // Trang chính vẽ lại toàn bộ khi có dữ liệu mới, nên bộ lọc và trang đang xem phải sống ngoài mỗi lần mount
+    const khoaNho = manifestUrl + '|' + coSua;
+    let alive = true;
+    if (!_nho.has(khoaNho)) _nho.set(khoaNho, {
       loading: true,
       loadingShard: false,
       error: '',
@@ -371,6 +526,9 @@
       gradeCode: '2',
       selectedChapterKey: 'ALL', // e.g. '2D1' or 'ALL'
       selectedLessonKey: '',     // e.g. '2D1-2' or ''
+      nguon: '',                 // '' theo mục lục | 'sua' | 'an' | 'them': xem riêng các câu đó ở mọi môn
+      phien: -1,                 // dữ liệu sửa mà danh sách đang dựa vào
+      moGiai: {},                // câu nào đang mở (true) hay đóng (false) lời giải, khác với nút chung
       expandedChapters: {},
       treeSearch: '',
       typeFilter: 'ALL',
@@ -388,7 +546,9 @@
       texPreviewMode: false,
       texPreviewFilename: '',
       texPreviewQuestions: []
-    };
+    });
+    const state = _nho.get(khoaNho);
+    state.mobileSidebarOpen = false;
 
     function subject() {
       const l = subjectsOf(state.manifest);
@@ -417,22 +577,41 @@
     }
 
     let loadId = 0;
-    async function loadCurrentSelectionQuestions() {
+
+    /** Câu của mục đang mở, hoặc các câu đã sửa, đã ẩn, tự thêm ở mọi môn */
+    async function layDanhSach() {
+      if (state.nguon) {
+        const d = sua().xem();
+        const moiTruoc = function (a, b) { return b.luc - a.luc; };
+        const ids = state.nguon === 'an' ? d.an.slice().reverse()
+          : state.nguon === 'them' ? d.them.slice().sort(moiTruoc).map(function (t) { return t.id; })
+          : Object.keys(d.sua).sort(function (a, b) { return moiTruoc(d.sua[a], d.sua[b]); });
+        return timCau(baseDir, state.manifest, ids);
+      }
+      const keys = state.selectedChapterKey === 'ALL'
+        ? buildChaptersForGrade(state.gradeCode).map(function (ch) { return ch.key; })
+        : [state.selectedChapterKey];
+      const results = await Promise.all(keys.map(function (k) { return loadChapter(baseDir, state.manifest, k); }));
+      return [].concat.apply([], results);
+    }
+
+    function phienNay() { return sua() ? sua().phien() : 0; }
+
+    async function loadCurrentSelectionQuestions(giuTrang) {
       if (!state.manifest) return;
       const id = ++loadId;
       state.loadingShard = true;
       state.bodyError = false;
       render();
       try {
-        const keys = state.selectedChapterKey === 'ALL'
-          ? buildChaptersForGrade(state.gradeCode).map(function (ch) { return ch.key; })
-          : [state.selectedChapterKey];
-        const results = await Promise.all(keys.map(function (k) { return loadChapter(baseDir, state.manifest, k); }));
-        if (id !== loadId) return;
-        state.loadedQuestions = [].concat.apply([], results);
-        state.page = 1;
+        const phien = phienNay();
+        const list = await layDanhSach();
+        if (id !== loadId || !alive) return;
+        state.loadedQuestions = list;
+        state.phien = phien;
+        if (!giuTrang) state.page = 1;
       } catch (_) {
-        if (id !== loadId) return;
+        if (id !== loadId || !alive) return;
         state.loadedQuestions = [];
         state.bodyError = true;
       }
@@ -444,7 +623,7 @@
     function fetchBodies(list) {
       const id = ++bodyJob;
       loadBodies(list).then(function () { state.bodyError = false; }, function () { state.bodyError = true; }).then(function () {
-        if (id === bodyJob && !state.destroyed) renderKeepFocus();
+        if (id === bodyJob && alive) renderKeepFocus();
       });
     }
 
@@ -462,6 +641,237 @@
       return state.texPreviewMode ? state.texPreviewQuestions : state.loadedQuestions;
     }
 
+    /** Sau khi lưu: tính lại số đếm và danh sách mà không đổi bộ lọc, trang, chỗ đang cuộn. ma: câu vừa đổi. */
+    async function capNhatTaiCho(ma) {
+      const id = ++loadId, phien = phienNay();
+      try {
+        const manifest = await fetchManifest(manifestUrl);
+        if (id !== loadId || !alive) return;
+        state.manifest = manifest;
+        const list = await layDanhSach();
+        if (ma && state.basket.has(ma)) {
+          const q = (await timCau(baseDir, manifest, [ma]))[0];
+          if (q && sua().xem().an.indexOf(ma) < 0) { await loadBodies([q]); state.basket.set(ma, q); } else state.basket.delete(ma);
+        }
+        if (id !== loadId || !alive) return;
+        state.loadedQuestions = list;
+        state.phien = phien;
+        state.loadingShard = false;
+        state.bodyError = false;
+        // Có sẵn nội dung rồi mới vẽ, để danh sách không chớp
+        await loadBodies(trangDangXem().can).catch(function () { /* render() sẽ thử lại và báo */ });
+      } catch (_) {
+        if (id !== loadId || !alive) return;
+        state.loadedQuestions = [];
+        state.loadingShard = false;
+        state.bodyError = true;
+      }
+      if (id === loadId && alive) giuCho(renderKeepFocus);
+    }
+
+    /** Vẽ lại mà mọi khung cuộn chứa màn hình đứng yên */
+    function giuCho(ve) {
+      const khung = [];
+      for (let el = container; el && el.nodeType === 1; el = el.parentElement) if (el.scrollTop) khung.push([el, el.scrollTop]);
+      const cua = typeof root.scrollY === 'number' ? root.scrollY : 0;
+      ve();
+      khung.forEach(function (k) { k[0].scrollTop = k[1]; });
+      if (cua && root.scrollTo && root.scrollY !== cua) root.scrollTo({ top: cua, behavior: 'instant' });
+    }
+
+    /** Các câu của trang đang xem và những câu còn thiếu nội dung */
+    function trangDangXem() {
+      const filtered = getFilteredQuestions();
+      const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+      if (state.page > totalPages) state.page = totalPages;
+      const startIdx = (state.page - 1) * PAGE_SIZE;
+      const items = filtered.slice(startIdx, startIdx + PAGE_SIZE);
+      const chua = function (q) { return !isLoaded(q); };
+      let can = [], note = '';
+      if (!state.texPreviewMode) {
+        // Nội dung chỉ tải khi cần: cả mục nếu đang tìm chữ, còn lại là trang đang xem
+        if (state.search.trim()) {
+          const scope = getFilteredQuestions(true);
+          if (scope.length <= SEARCH_MAX) can = scope.filter(chua);
+          else note = '<p class="mst-muted">Mục này có ' + scope.length.toLocaleString('vi-VN') + ' câu nên chỉ tìm theo ID. Chọn một bài để tìm cả trong nội dung.</p>';
+        }
+        if (!can.length) can = items.filter(chua);
+      }
+      return { filtered: filtered, totalPages: totalPages, startIdx: startIdx, items: items, can: can, note: note };
+    }
+
+    // ---------- Sửa, ẩn, thêm câu ----------
+
+    function baoTin(chu, kieu) { if (typeof o.suaCau.baoTin === 'function') o.suaCau.baoTin(chu, kieu); }
+    async function hoi(chu) {
+      if (typeof o.suaCau.hoi === 'function') return Boolean(await o.suaCau.hoi(chu));
+      return typeof root.confirm === 'function' ? root.confirm(chu) : false;
+    }
+
+    /** doi(d): đổi dữ liệu sửa. Chỉ khi máy chủ nhận rồi thì màn hình mới đổi theo. */
+    async function ghi(doi, ma) {
+      const S = sua();
+      if (_dangGhi) return { ok: false, error: 'Đang lưu thay đổi trước, chờ một chút rồi bấm lại.' };
+      let d = S.lay();
+      doi(d);
+      d.capNhat = Date.now();
+      d = S.gop(d);
+      const nang = S.dungLuong(d);
+      if (nang > S.TOI_DA) {
+        return { ok: false, error: 'Phần sửa và thêm câu đã đầy (' + Math.ceil(nang / 1000) + '/' + S.TOI_DA / 1000 + ' KB). Hãy bớt hình chèn từ máy, dùng link hình, hoặc xoá câu không cần.' };
+      }
+      _dangGhi = true;
+      const truoc = S.phien();
+      let r = null;
+      try { r = await o.suaCau.luu(d); } catch (e) { r = { ok: false, error: e && e.message }; }
+      _dangGhi = false;
+      if (!r || !r.ok) {
+        // Trang chính có thể đã giữ bản này trên máy và chờ gửi sau: màn hình phải theo đúng dữ liệu đang có
+        if (_song && S.phien() !== truoc) await _song.capNhat(ma);
+        return { ok: false, error: (r && typeof r.error === 'string' && r.error) || 'Chưa lưu được. Kiểm tra mạng rồi thử lại.' };
+      }
+      S.dat(d);
+      if (_song) await _song.capNhat(ma);
+      return { ok: true };
+    }
+
+    function choCuaCau(q) { return q.g + q.s + q.c + '-' + q.ls + '-' + q.tp; }
+
+    /** Thao tác một chạm trên thẻ câu */
+    async function lamNhanh(nut, q, doi, xong) {
+      nut.disabled = true;
+      const r = await ghi(doi, q.id);
+      if (!r.ok) { if (nut.isConnected !== false) nut.disabled = false; baoTin(r.error, 'error'); return; }
+      toiCau(q.id);
+      baoTin(xong, 'success');
+    }
+
+    /** Trả tiêu điểm về thẻ câu; câu không còn trong danh sách thì về bộ lọc nhanh */
+    function toiCau(id) {
+      if (!alive) return;
+      const the = Array.prototype.find.call(container.querySelectorAll('.mst-qcard'), function (c) { return c.getAttribute('data-qid') === id; });
+      const el = (the && the.querySelector('[data-cb-sua], [data-cb-an]')) || container.querySelector(id ? '[data-cb-nguon="' + state.nguon + '"]' : '[data-cb-them]');
+      if (el) el.focus({ preventScroll: true });
+    }
+
+    function duongCua(q) {
+      const m = subjectsOf(state.manifest).find(function (x) { const g = x.tree[q.g]; return g && g.subjects[q.s]; });
+      if (!m) return '';
+      const ch = m.tree[q.g].subjects[q.s].chapters[q.c ? q.g + q.s + q.c : ''] || {}, ls = (ch.lessons || {})[q.ls] || {}, tp = (ls.topics || {})[q.tp] || {};
+      return [m.label, GRADE_META[q.g] && GRADE_META[q.g].label, ch.label, ls.label, tp.label].filter(Boolean).join(' › ');
+    }
+
+    async function moSua(q, nut) {
+      const S = sua();
+      let goc = null;
+      nut.disabled = true;
+      try {
+        if (!q._them) { goc = q._goc || q; await loadBodies([goc, q]); }
+      } catch (_) { baoTin('Không tải được nội dung câu. Kiểm tra mạng rồi thử lại.', 'error'); return; } finally { nut.disabled = false; }
+      if (!alive) return;
+      const cu = q._them ? S.xem().them.find(function (t) { return t.id === q.id; }) : q._sua;
+      S.moHop({
+        cau: q, goc: goc, hinhMoi: (cu && cu.figs) || {}, duong: duongCua(q), figBaseUrl: figBaseUrl, hoi: hoi,
+        luu: function (kq) {
+          return ghi(function (d) {
+            if (q._them) {
+              d.them = d.them.map(function (t) { return t.id !== q.id ? t : Object.assign({}, t, { figs: undefined }, kq, { luc: Date.now() }); });
+            } else if (kq) {
+              d.sua[q.id] = kq;
+              d.vt[q.id] = choCuaCau(q);
+            } else delete d.sua[q.id];
+          }, q.id);
+        },
+        dong: function (daLuu) { if (_song) _song.toiCau(q.id); if (daLuu) baoTin('Đã lưu câu hỏi.', 'success'); }
+      });
+    }
+
+    function moThem() {
+      const l = state.selectedChapterKey !== 'ALL' ? state.selectedChapterKey : '';
+      let so = 0, ma = sua().maMoi(); // mỗi câu một mã: lưu hỏng rồi bấm lại không thành hai câu
+      sua().moHop({
+        mon: subjectsOf(state.manifest), xep: inOrder, figBaseUrl: figBaseUrl, hoi: hoi,
+        noi: { mon: subject().key, g: state.gradeCode, key: l, ls: state.selectedLessonKey.split('-')[1] || '', tp: '' },
+        luu: async function (kq) {
+          const r = await ghi(function (d) {
+            d.them = d.them.filter(function (t) { return t.id !== ma; }).concat(Object.assign({}, kq, { id: ma, luc: Date.now() }));
+          });
+          if (r.ok) { so++; ma = sua().maMoi(); }
+          return r;
+        },
+        dong: function () {
+          if (_song) _song.toiCau('');
+          if (so) baoTin('Đã thêm ' + so + ' câu. Xem lại ở bộ lọc “Câu của tôi”.', 'success');
+        }
+      });
+    }
+
+    function handleSua(t) {
+      const nguonBtn = t.closest('[data-cb-nguon]');
+      if (nguonBtn) {
+        state.nguon = nguonBtn.getAttribute('data-cb-nguon');
+        state.texPreviewMode = false;
+        loadCurrentSelectionQuestions().then(function () {
+          const el = alive && container.querySelector('[data-cb-nguon="' + state.nguon + '"]');
+          if (el) el.focus({ preventScroll: true });
+        });
+        return true;
+      }
+      if (t.closest('[data-cb-them]')) { moThem(); return true; }
+      const nut = t.closest('[data-cb-sua], [data-cb-an], [data-cb-hien], [data-cb-goc], [data-cb-xoa]');
+      if (!nut || nut.disabled) return Boolean(nut);
+      const the = nut.closest('.mst-qcard');
+      const q = state.loadedQuestions.find(function (x) { return String(x.id) === the.getAttribute('data-qid'); });
+      if (!q) return true;
+      if (nut.hasAttribute('data-cb-sua')) moSua(q, nut);
+      else if (nut.hasAttribute('data-cb-an')) {
+        lamNhanh(nut, q, function (d) { d.an.push(q.id); d.vt[q.id] = choCuaCau(q); }, 'Đã ẩn câu. Mở bộ lọc “Đã ẩn” để hiện lại.');
+      } else if (nut.hasAttribute('data-cb-hien')) {
+        lamNhanh(nut, q, function (d) { d.an = d.an.filter(function (x) { return x !== q.id; }); }, 'Câu đã hiện lại.');
+      } else if (nut.hasAttribute('data-cb-goc')) {
+        hoi('Bỏ phần đã sửa và trả câu này về bản gốc?').then(function (ok) {
+          if (ok) lamNhanh(nut, q, function (d) { delete d.sua[q.id]; }, 'Đã trả câu về bản gốc.');
+        });
+      } else {
+        hoi('Xoá hẳn câu này? Không lấy lại được.').then(function (ok) {
+          if (ok) lamNhanh(nut, q, function (d) { d.them = d.them.filter(function (x) { return x.id !== q.id; }); d.an = d.an.filter(function (x) { return x !== q.id; }); }, 'Đã xoá câu.');
+        });
+      }
+      return true;
+    }
+
+    /** Chân thẻ câu: mã câu và nhãn, công cụ sửa bên trái, việc với đề thi bên phải */
+    function chanThe(q, hien) {
+      const id = String(q.id), trongKho = coSua && !state.texPreviewMode;
+      const biAn = trongKho && sua().xem().an.indexOf(id) >= 0;
+      const nhan = function (chu, kieu) { return '<span class="cb-nhan is-' + kieu + '">' + chu + '</span>'; };
+      const nut = function (viec, icon, chu) { return '<button type="button" class="mst-util-btn" data-cb-' + viec + '="1"><i class="fa-solid ' + icon + '"></i> ' + chu + '</button>'; };
+      const daChon = state.basket.has(id);
+      return '<div class="cb-ma"><span class="mst-qcard-code">' + esc([q.id6, q.id].filter(Boolean).join(' · ')) + '</span>' +
+          (biAn ? nhan('Đã ẩn', 'an') : '') + (trongKho && q._sua ? nhan('Đã sửa', 'sua') : '') + (trongKho && q._them ? nhan('Câu của tôi', 'them') : '') +
+          (trongKho && q._gocDoi ? nhan('Bản gốc trong kho đã đổi', 'an') : '') + '</div>' +
+        (trongKho ? '<div class="cb-viec">' + nut('sua', 'fa-pen', 'Sửa') +
+          (biAn ? nut('hien', 'fa-eye', 'Hiện lại') : '') +
+          (q._them ? nut('xoa', 'fa-trash-can', 'Xoá') : biAn ? '' : nut('an', 'fa-ban', 'Ẩn')) +
+          (q._sua ? nut('goc', 'fa-rotate-left', 'Trả về bản gốc') : '') + '</div>' : '') +
+        '<div class="mst-qcard-foot-actions">' +
+          (allowBasket && !biAn ? '<button type="button" class="mst-util-btn' + (daChon ? ' is-primary' : '') + '" data-mst-toggle-select="' + esc(id) + '"><i class="fa-solid ' + (daChon ? 'fa-check' : 'fa-plus') + '"></i> ' + (daChon ? 'Đã chọn' : 'Thêm vào đề') + '</button>' : '') +
+          '<button type="button" class="mst-util-btn' + (hien ? ' is-active' : '') + '" data-mst-toggle-sol="' + esc(id) + '"><i class="fa-regular ' + (hien ? 'fa-eye-slash' : 'fa-eye') + '"></i> <span data-mst-sol-label="1">' + (hien ? 'Ẩn lời giải' : 'Đáp án & Lời giải') + '</span></button>' +
+        '</div>';
+    }
+
+    function nguonHtml() {
+      if (!coSua) return '';
+      const S = sua(), d = S.xem(), dem = { sua: Object.keys(d.sua).length, an: d.an.length, them: d.them.length };
+      const phanTram = Math.round(S.dungLuong(d) / S.TOI_DA * 100);
+      const thieu = state.nguon && !state.loadingShard && !state.bodyError ? dem[state.nguon] - state.loadedQuestions.length : 0;
+      return '<div class="mst-ribbon-row cb-nguon"><div class="mst-tikz-filter" role="group" aria-label="Câu đã sửa, đã ẩn, tự thêm">' + NGUON.map(function (n) {
+        const on = state.nguon === n[0] && !state.texPreviewMode;
+        return '<button type="button" class="mst-chip-btn' + (on ? ' is-active' : '') + '" aria-pressed="' + on + '" data-cb-nguon="' + n[0] + '">' + n[1] + (n[0] ? ' (' + dem[n[0]] + ')' : '') + '</button>';
+      }).join('') + '</div><span class="mst-muted">' + (state.nguon ? 'Đang xem ở mọi môn, mọi lớp.' : '') +
+        (thieu > 0 ? ' Có ' + thieu + ' câu không còn trong kho.' : '') + (phanTram >= 50 ? ' Đã dùng ' + phanTram + '% dung lượng.' : '') + '</span></div>';
+    }
+
     /** skipText: bỏ qua ô tìm kiếm, để biết cần tải nội dung của những câu nào */
     function getFilteredQuestions(skipText) {
       const src = getActiveSourceQuestions();
@@ -469,7 +879,7 @@
       const activeLevels = Object.keys(state.levelFilter).filter(function (k) { return state.levelFilter[k]; });
 
       return src.filter(function (q) {
-        if (!state.texPreviewMode && state.selectedLessonKey) {
+        if (!state.texPreviewMode && !state.nguon && state.selectedLessonKey) {
           const ls = String(q.ls || '');
           const chKey = normalizeGradeCode(q.g) + String(q.s || '') + String(q.c || '');
           if (chKey + '-' + ls !== state.selectedLessonKey && ls !== state.selectedLessonKey) {
@@ -517,6 +927,7 @@
       const totalPublished = (state.manifest && state.manifest.publishedQuestions) || 0;
 
       return (
+        (state.mobileSidebarOpen ? '<div class="mst-sidebar-backdrop is-open" data-cb-toggle-sidebar="1"></div>' : '') +
         '<aside class="mst-sidebar' + (state.mobileSidebarOpen ? ' is-open' : '') + '">' +
           '<div class="mst-sidebar-head">' +
             '<div class="mst-sidebar-brand">' +
@@ -526,7 +937,7 @@
                 '<div class="mst-sidebar-sub">' + totalPublished.toLocaleString('vi-VN') + ' câu</div>' +
               '</div>' +
             '</div>' +
-            '<button type="button" class="mst-icon-btn mst-mobile-only" data-cb-toggle-sidebar="1" title="Đóng mục lục">' +
+            '<button type="button" class="mst-icon-btn mst-mobile-only" data-cb-toggle-sidebar="1" title="Đóng mục lục" aria-label="Đóng mục lục">' +
               '<i class="fa-solid fa-xmark"></i>' +
             '</button>' +
           '</div>' +
@@ -559,12 +970,12 @@
           '</div>' +
 
           '<nav class="mst-tree-list" aria-label="Mục lục chương trình">' +
-            '<button type="button" class="mst-tree-node' + (state.selectedChapterKey === 'ALL' && !state.texPreviewMode ? ' is-active' : '') + '" data-cb-chapter="ALL">' +
+            '<button type="button" class="mst-tree-node' + (state.selectedChapterKey === 'ALL' && !state.texPreviewMode && !state.nguon ? ' is-active' : '') + '" data-cb-chapter="ALL">' +
               '<span class="mst-tree-label"><i class="fa-solid fa-layer-group"></i> Tất cả ' + esc(subject().label) + ' ' + GRADE_META[state.gradeCode].num + '</span>' +
               '<span class="mst-tree-count">' + getGradeCount(state.gradeCode) + '</span>' +
             '</button>' +
             visibleChapters.map(function (ch) {
-              const isSelected = !state.texPreviewMode && state.selectedChapterKey === ch.key && !state.selectedLessonKey;
+              const isSelected = !state.texPreviewMode && !state.nguon && state.selectedChapterKey === ch.key && !state.selectedLessonKey;
               const isExpanded = Boolean(state.expandedChapters[ch.key]);
               const hasLessons = ch.lessons.length > 0;
               return (
@@ -579,7 +990,7 @@
                   (hasLessons && isExpanded
                     ? '<div class="mst-tree-children">' + ch.lessons.map(function (ls) {
                         const lsFull = ch.key + '-' + ls.key;
-                        const lsActive = state.selectedChapterKey === ch.key && state.selectedLessonKey === lsFull;
+                        const lsActive = !state.nguon && state.selectedChapterKey === ch.key && state.selectedLessonKey === lsFull;
                         return (
                           '<button type="button" class="mst-tree-node mst-tree-leaf' + (lsActive ? ' is-active' : '') + '" data-cb-chapter="' + esc(ch.key) + '" data-cb-lesson="' + esc(lsFull) + '">' +
                             '<span class="mst-tree-label">' + esc(ls.label) + '</span>' +
@@ -613,6 +1024,7 @@
               }).join('') +
             '</div>' +
             '<div class="mst-ribbon-actions">' +
+              (coSua ? '<button type="button" class="mst-util-btn is-primary" data-cb-them="1"><i class="fa-solid fa-plus"></i> Thêm câu</button>' : '') +
               '<label class="mst-util-btn mst-tex-upload-btn" title="Tải file .tex từ máy tính để xem thử ngay dạng thẻ MST">' +
                 '<i class="fa-solid fa-file-code"></i> Tải file .tex xem thử' +
                 '<input type="file" accept=".tex,.txt" data-cb-tex-upload="1" style="display:none" />' +
@@ -620,6 +1032,7 @@
             '</div>' +
           '</div>' +
 
+          nguonHtml() +
           '<div class="mst-ribbon-row mst-ribbon-filters">' +
             '<div class="mst-level-chips">' +
               LEVEL_CHIPS.map(function (lv) {
@@ -727,23 +1140,10 @@
 
       const srcQuestions = getActiveSourceQuestions();
       const typeCounts = getTypeCounts(srcQuestions);
-      const filtered = getFilteredQuestions();
-      const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-      if (state.page > totalPages) state.page = totalPages;
-      const startIdx = (state.page - 1) * PAGE_SIZE;
-      const pageItems = filtered.slice(startIdx, startIdx + PAGE_SIZE);
-
-      // Nội dung chỉ tải khi cần: cả mục nếu đang tìm chữ, còn lại là trang đang xem và trang kế
-      let needBodies = [];
-      let searchNote = '';
-      if (!state.texPreviewMode && !state.loadingShard && !state.bodyError) {
-        if (state.search.trim()) {
-          const scope = getFilteredQuestions(true);
-          if (scope.length <= SEARCH_MAX) needBodies = scope.filter(function (q) { return !isLoaded(q); });
-          else searchNote = '<p class="mst-muted">Mục này có ' + scope.length.toLocaleString('vi-VN') + ' câu nên chỉ tìm theo ID. Chọn một bài để tìm cả trong nội dung.</p>';
-        }
-        if (!needBodies.length) needBodies = pageItems.filter(function (q) { return !isLoaded(q); });
-      }
+      const tr = trangDangXem();
+      const filtered = tr.filtered, totalPages = tr.totalPages, startIdx = tr.startIdx, pageItems = tr.items;
+      const needBodies = state.loadingShard || state.bodyError ? [] : tr.can;
+      const searchNote = state.loadingShard || state.bodyError ? '' : tr.note;
 
       const texBannerHtml = state.texPreviewMode
         ? '<div class="mst-tex-banner">' +
@@ -764,16 +1164,20 @@
       } else if (state.loadingShard || needBodies.length) {
         gridHtml = '<div class="mst-loading-state"><i class="fa-solid fa-spinner fa-spin"></i> Đang tải câu hỏi...</div>';
       } else if (pageItems.length === 0) {
-        gridHtml = '<div class="mst-empty-state"><i class="fa-regular fa-folder-open"></i><p>Không tìm thấy câu hỏi nào phù hợp bộ lọc hiện tại.</p></div>';
+        gridHtml = '<div class="mst-empty-state"><i class="fa-regular fa-folder-open"></i><p>' + (state.nguon && !srcQuestions.length
+          ? { sua: 'Chưa sửa câu nào. Bấm “Sửa” ở chân một câu để bắt đầu.', an: 'Chưa ẩn câu nào.', them: 'Chưa có câu nào của bạn. Bấm “Thêm câu” để soạn.' }[state.nguon]
+          : 'Không tìm thấy câu hỏi nào phù hợp bộ lọc hiện tại.') + '</p></div>';
       } else {
         gridHtml =
           '<div class="mst-grid cols-' + state.cols + '">' +
             pageItems.map(function (q, idx) {
+              const hien = state.moGiai[q.id] == null ? state.showAllSol : state.moGiai[q.id];
               return root.MathRenderer.renderQuestionCardHtml(q, {
                 index: startIdx + idx + 1,
-                showSolution: state.showAllSol,
-                selectable: allowBasket,
+                showSolution: hien,
                 selected: state.basket.has(String(q.id)),
+                topicLabel: state.nguon && !state.texPreviewMode ? duongCua(q) : '',
+                footHtml: chanThe(q, hien),
                 figBaseUrl: figBaseUrl,
                 hasPdf: Boolean(o.onOpenPdf)
               });
@@ -791,8 +1195,10 @@
           ? '<div class="mst-pagination"><span class="mst-page-info">Hiển thị ' + filtered.length.toLocaleString('vi-VN') + ' câu hỏi</span></div>'
           : '');
 
+      const cotCu = container.querySelector('.mst-sidebar');
+      const cuonCot = cotCu ? cotCu.scrollTop : 0;
       container.innerHTML =
-        '<div class="mst-workspace">' +
+        '<div class="mst-workspace cb-root">' +
           renderSidebarHtml() +
           '<div class="mst-main">' +
             texBannerHtml +
@@ -803,6 +1209,7 @@
         '</div>' +
         renderBasketBarHtml() +
         renderPreviewModalHtml();
+      if (cuonCot) container.querySelector('.mst-sidebar').scrollTop = cuonCot;
 
       if (root.MathRenderer && root.MathRenderer.renderMathInElementSafe) {
         root.MathRenderer.renderMathInElementSafe(container);
@@ -840,6 +1247,7 @@
     function handleClick(ev) {
       const t = ev.target;
 
+      if (coSua && handleSua(t)) return;
       if (t.closest('[data-cb-toggle-sidebar]')) {
         state.mobileSidebarOpen = !state.mobileSidebarOpen;
         render();
@@ -851,6 +1259,7 @@
         state.gradeCode = state.band === 'THPT' ? '2' : '9';
         state.selectedChapterKey = 'ALL';
         state.selectedLessonKey = '';
+        state.nguon = '';
         state.texPreviewMode = false;
         loadCurrentSelectionQuestions();
         return;
@@ -860,6 +1269,7 @@
         state.gradeCode = gradeBtn.getAttribute('data-cb-grade');
         state.selectedChapterKey = 'ALL';
         state.selectedLessonKey = '';
+        state.nguon = '';
         state.texPreviewMode = false;
         state.mobileSidebarOpen = false;
         loadCurrentSelectionQuestions();
@@ -869,7 +1279,8 @@
       if (lessonBtn) {
         const chKey = lessonBtn.getAttribute('data-cb-chapter');
         const lsKey = lessonBtn.getAttribute('data-cb-lesson');
-        const needReload = state.selectedChapterKey !== chKey || state.texPreviewMode;
+        const needReload = state.selectedChapterKey !== chKey || state.texPreviewMode || state.nguon;
+        state.nguon = '';
         state.texPreviewMode = false;
         state.selectedChapterKey = chKey;
         state.selectedLessonKey = lsKey;
@@ -885,11 +1296,12 @@
         const wasOpen = Boolean(state.expandedChapters[chKey]);
         state.expandedChapters[chKey] = !wasOpen;
         // Bấm lại chương đang xem chỉ để mở / thu gọn, không tải lại câu hỏi
-        if (!state.texPreviewMode && state.selectedChapterKey === chKey && !state.selectedLessonKey && chKey !== 'ALL') {
+        if (!state.texPreviewMode && !state.nguon && state.selectedChapterKey === chKey && !state.selectedLessonKey && chKey !== 'ALL') {
           render();
           return;
         }
         state.texPreviewMode = false;
+        state.nguon = '';
         state.selectedChapterKey = chKey;
         state.selectedLessonKey = '';
         state.mobileSidebarOpen = false;
@@ -927,6 +1339,7 @@
       }
       if (t.closest('[data-cb-toggle-all-sol]')) {
         state.showAllSol = !state.showAllSol;
+        state.moGiai = {};
         render();
         return;
       }
@@ -942,7 +1355,9 @@
       if (solToggle && root.MathRenderer) {
         const card = solToggle.closest('.mst-qcard');
         if (card) {
-          root.MathRenderer.setCardSolutionVisible(card, !card.classList.contains('is-sol-open'));
+          const mo = !card.classList.contains('is-sol-open');
+          state.moGiai[card.getAttribute('data-qid')] = mo;
+          root.MathRenderer.setCardSolutionVisible(card, mo);
         }
         return;
       }
@@ -1049,6 +1464,7 @@
         state.band = GRADE_META[state.gradeCode].band;
         state.selectedChapterKey = 'ALL';
         state.selectedLessonKey = '';
+        state.nguon = '';
         state.texPreviewMode = false;
         loadCurrentSelectionQuestions();
         return;
@@ -1079,6 +1495,7 @@
     }
 
     function handleKeydown(ev) {
+      if (sua() && sua().dangMo && sua().dangMo()) return;
       if (ev.key === '/' && document.activeElement && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {
         const searchEl = container.querySelector('[data-cb-search]');
         if (searchEl && container.offsetParent !== null) {
@@ -1108,16 +1525,23 @@
       }
     };
 
+    const ban = { capNhat: capNhatTaiCho, toiCau: toiCau };
+    _song = ban;
     render();
 
     // Load manifest & initial grade
-    fetchManifest(manifestUrl)
+    if (state.manifest && !state.loadingShard && !state.bodyError) {
+      if (state.phien !== phienNay()) capNhatTaiCho();
+    } else fetchManifest(manifestUrl)
       .then(function (manifest) {
+        if (!alive) return null;
         state.manifest = manifest;
         state.loading = false;
-        return loadCurrentSelectionQuestions();
+        state.error = '';
+        return loadCurrentSelectionQuestions(true);
       })
       .catch(function (err) {
+        if (!alive) return;
         state.loading = false;
         state.error = err.message || 'Không tải được Ngân hàng Chi-Bank.';
         render();
@@ -1125,6 +1549,8 @@
 
     return {
       refresh: render,
+      /** Đang mở hộp sửa câu thì trang chính đừng tự vẽ lại */
+      isBusy: function () { return Boolean(coSua && sua().dangMo()); },
       getBasket: function () { return Array.from(state.basket.values()); },
       clearBasket: function () { state.basket.clear(); render(); },
       previewLocalTex: function (rawTex, filename) {
@@ -1138,8 +1564,11 @@
         return parsed;
       },
       destroy: function () {
-        state.destroyed = true;
+        alive = false;
+        if (_song === ban) _song = null;
         if (container._cbCleanup) container._cbCleanup();
+        // Còn đang gõ dở thì giữ hộp sửa câu lại, trang chính có vẽ lại cũng không mất chữ
+        setTimeout(function () { if (!_song && sua() && sua().dongNeuChuaGo) sua().dongNeuChuaGo(); }, 0);
       }
     };
   }
@@ -1148,11 +1577,12 @@
     mount: mount,
     fetchManifest: fetchManifest,
     loadChapter: loadChapter,
-    loadBodies: loadBodies, loadPapers: loadPapers, loadPaper: loadPaper,
+    loadBodies: loadBodies, loadPapers: loadPapers, loadPaper: loadPaper, timCau: timCau,
     isLoaded: isLoaded,
     subjectsOf: subjectsOf,
     inOrder: inOrder,
     exportQuestionsToTex: exportQuestionsToTex,
-    assembleExamPayload: assembleExamPayload
+    assembleExamPayload: assembleExamPayload,
+    forget: function () { _nho.clear(); }
   };
 }));

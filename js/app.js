@@ -16,6 +16,12 @@ if (typeof TexQuestionParser === 'undefined' && typeof require === 'function') {
 if (typeof MathRenderer === 'undefined' && typeof require === 'function') {
   try { globalThis.MathRenderer = require('./math_renderer.js'); } catch (_) {}
 }
+if (typeof NoiDung === 'undefined' && typeof require === 'function') {
+  globalThis.NoiDung = require('./noi_dung.js');
+}
+if (typeof SuaCau === 'undefined' && typeof require === 'function') {
+  try { globalThis.SuaCau = require('./sua_cau.js'); } catch (_) {}
+}
 if (typeof ChiBankView === 'undefined' && typeof require === 'function') {
   try { globalThis.ChiBankView = require('./chibank_view.js'); } catch (_) {}
 }
@@ -487,54 +493,25 @@ const App = {
 
   renderExamGradePillsHtml(examsSource, activeGrade, fnName) {
     const list = examsSource || [];
-    const curGrade = activeGrade || 'ALL';
-    return `
-      <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar flex-nowrap sm:flex-wrap pb-0.5 sm:pb-0">
-        <span class="text-[11px] font-bold text-slate-500 mr-1 inline-flex items-center gap-1 shrink-0">
-          <i class="fa-solid fa-layer-group text-indigo-500"></i><span>Khối:</span>
-        </span>
-        <button type="button" onclick="${fnName}('grade', 'ALL')" class="h-8 px-3 rounded-xl text-xs font-bold transition cursor-pointer shrink-0 inline-flex items-center ${curGrade === 'ALL' ? 'bg-indigo-600 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'}">
-          Tất cả (${list.length})
-        </button>
-        ${[6, 7, 8, 9, 10, 11, 12].map(g => {
-          const cnt = list.filter(e => Number(e.grade || 12) === g).length;
-          const active = String(curGrade) === String(g);
-          return `
-            <button type="button" onclick="${fnName}('grade', '${g}')" class="h-8 px-3 rounded-xl text-xs font-bold transition cursor-pointer shrink-0 inline-flex items-center gap-1.5 ${active ? 'bg-indigo-600 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'}">
-              <span>Khối ${g}</span>
-              ${cnt > 0 ? `<span class="px-1.5 py-0.2 rounded-full text-[10px] font-mono ${active ? 'bg-indigo-700 text-white' : 'bg-indigo-50 text-indigo-700'}">${cnt}</span>` : ''}
-            </button>
-          `;
-        }).join('')}
-      </div>
-    `;
+    const cur = String(activeGrade || 'ALL');
+    const dem = {};
+    list.forEach(e => { const g = Number(e.grade || 12); dem[g] = (dem[g] || 0) + 1; });
+    const coKhoi = [6, 7, 8, 9, 10, 11, 12].filter(g => dem[g] || String(g) === cur);
+    if (coKhoi.length < 2) return '';
+    const nut = (k, chu, so) => `<button type="button" onclick="${fnName}('grade', '${k}')" class="${cur === String(k) ? 'dang-chon' : ''}">${chu}${this.demHtml(so)}</button>`;
+    return `<div class="nhom-nut" role="group" aria-label="Khối">${nut('ALL', 'Tất cả khối', list.length)}${coKhoi.map(g => nut(g, `Khối ${g}`, dem[g] || 0)).join('')}</div>`;
   },
 
   renderExamCategoryPillsHtml(examsSource, gradeFilter, activeCat, fnName) {
-    const gFilter = gradeFilter || 'ALL';
-    const curCat = activeCat || 'ALL';
-    const inGrade = (examsSource || []).filter(e => gFilter === 'ALL' || String(e.grade || 12) === String(gFilter));
-    return `
-      <div class="flex items-center gap-1.5 pt-2 border-t border-slate-200/70 overflow-x-auto no-scrollbar flex-nowrap sm:flex-wrap pb-0.5 sm:pb-0">
-        <span class="text-[11px] font-bold text-slate-500 mr-1 inline-flex items-center gap-1 shrink-0">
-          <i class="fa-solid fa-tags text-indigo-500"></i><span>Loại${gFilter !== 'ALL' ? ` (K${gFilter})` : ''}:</span>
-        </span>
-        <button type="button" onclick="${fnName}('category', 'ALL')" class="h-8 px-3 rounded-xl text-[11px] font-bold transition cursor-pointer shrink-0 inline-flex items-center ${curCat === 'ALL' ? 'bg-slate-800 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'}">
-          Tất cả (${inGrade.length})
-        </button>
-        ${this.EXAM_CATEGORIES.map(c => {
-          const cnt = inGrade.filter(e => (e.category || this.inferExamCategory(e)) === c.id).length;
-          const active = curCat === c.id;
-          return `
-            <button type="button" onclick="${fnName}('category', '${c.id}')" class="h-8 px-3 rounded-xl text-[11px] font-bold transition cursor-pointer shrink-0 inline-flex items-center gap-1.5 ${active ? 'bg-slate-800 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'}">
-              <i class="fa-solid ${c.icon} ${active ? 'text-indigo-300' : 'text-slate-400'}"></i>
-              <span>${c.label}</span>
-              ${cnt > 0 ? `<span class="px-1.5 py-0.2 rounded-full text-[10px] font-mono ${active ? 'bg-slate-700 text-white' : 'bg-slate-100 text-slate-700'}">${cnt}</span>` : ''}
-            </button>
-          `;
-        }).join('')}
-      </div>
-    `;
+    const g = String(gradeFilter || 'ALL');
+    const cur = activeCat || 'ALL';
+    const list = (examsSource || []).filter(e => g === 'ALL' || String(e.grade || 12) === g);
+    const dem = {};
+    list.forEach(e => { const c = e.category || this.inferExamCategory(e); dem[c] = (dem[c] || 0) + 1; });
+    const coLoai = this.EXAM_CATEGORIES.filter(c => dem[c.id] || c.id === cur);
+    if (coLoai.length < 2) return '';
+    const nut = (k, chu, so) => `<button type="button" onclick="${fnName}('category', '${k}')" class="${cur === k ? 'dang-chon' : ''}">${chu}${this.demHtml(so)}</button>`;
+    return `<div class="nhom-nut" role="group" aria-label="Loại đề">${nut('ALL', 'Tất cả loại', list.length)}${coLoai.map(c => nut(c.id, c.label, dem[c.id] || 0)).join('')}</div>`;
   },
 
   init() {
@@ -566,6 +543,7 @@ const App = {
         let swReloading = false;
         navigator.serviceWorker.addEventListener('controllerchange', () => {
           if (!hadController || swReloading) return;
+          if (this._trinhSuaNoiDung && this._trinhSuaNoiDung.coThayDoi && this._trinhSuaNoiDung.coThayDoi()) return;
           if (this.state.activeExam) {
             this._pendingSwReload = true;
             return;
@@ -588,6 +566,11 @@ const App = {
         this.showIosAppModal(this._appGuideAutoOpened, this._appGuidePlatform);
       }
     });
+    // Màn hẹp: bảng nhiều cột phải vuốt ngang nên mở sẵn kiểu thư mục
+    if (window.innerWidth && window.innerWidth < 768) {
+      this.state.studentHwViewMode = 'tree';
+      this.state.publicHwViewMode = 'tree';
+    }
     const params = new URLSearchParams(window.location.search);
     let urlChanged = false;
     const tabParam = (params.get('tab') || '').toLowerCase().trim();
@@ -727,6 +710,12 @@ const App = {
     if (typeof window !== 'undefined') {
       window.addEventListener('popstate', () => App.handleBrowserBackPop());
       window.addEventListener('scroll', () => App.syncScrollTopButtons(), { passive: true });
+      document.addEventListener('click', (e) => App.dongMenuTha(e.target && e.target.closest ? e.target.closest('details.menu-tha') : null));
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') App.dongMenuTha(); });
+      window.addEventListener('beforeunload', (e) => {
+        const t = App._trinhSuaNoiDung;
+        if (t && t.coThayDoi && t.coThayDoi()) { e.preventDefault(); e.returnValue = ''; }
+      });
       window.addEventListener('storage', (e) => {
         if (!e || !e.key) return;
         const themeKeys = [
@@ -2538,6 +2527,16 @@ const App = {
     return m ? m[1] : '';
   },
 
+  // Đọc tệp chính của một phiếu hoặc tài liệu ngay trên web
+  openHomeworkPdf(hwId) {
+    const hw = this.findHomeworkById(hwId);
+    if (!hw || !hw.pdfUrl) {
+      this.notify('Tài liệu này chưa có tệp.', 'info', 'Chưa có tệp');
+      return false;
+    }
+    return this.openPdfModal(hw.title || 'Tài liệu', hw.pdfUrl, hw.id, { docKind: 'primary', hwId: hw.id });
+  },
+
   async downloadHomeworkPdf(hwId, isSolution = false, variantKey = null) {
     if (!this.state.currentUser && this.isStudentLoginRequiredForDocs()) {
       this.notify(
@@ -2818,6 +2817,7 @@ const App = {
   canSafelyAutoReRender() {
     // Học sinh đang tự thi thử ở mục Luyện tập: đừng vẽ lại giữa chừng
     if (this._activeChiBankInstance && this._activeChiBankInstance.isBusy && this._activeChiBankInstance.isBusy()) return false;
+    if (this._trinhSuaNoiDung && this._trinhSuaNoiDung.coThayDoi && this._trinhSuaNoiDung.coThayDoi()) return false;
     if (typeof document === 'undefined' || this.state.activeExam || this.state.activeSubmissionDetailId) return false;
     if (document.querySelector('[id$="Modal"], #appSystemDialog, #appCustomSelectMenu')) return false;
     const active = document.activeElement;
@@ -2850,7 +2850,7 @@ const App = {
           ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
           : (isErr ? 'bg-amber-500/15 text-amber-300 border-amber-500/30' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30')
       }`;
-      adminBadge.innerHTML = `<i class="fa-solid ${syncing ? 'fa-spinner fa-spin' : (isErr ? 'fa-triangle-exclamation' : 'fa-cloud-arrow-up')}"></i><span>${syncing ? 'Đang tự động lưu...' : (isErr ? 'Chờ kết nối mạng' : 'Tự động lưu Server')}</span>`;
+      adminBadge.innerHTML = `<i class="fa-solid ${syncing ? 'fa-spinner fa-spin' : (isErr ? 'fa-triangle-exclamation' : 'fa-cloud-arrow-up')}"></i><span>${syncing ? 'Đang tự động lưu...' : (isErr ? 'Chờ kết nối mạng' : 'Tự động lưu')}</span>`;
     }
     document.querySelectorAll('#studentSyncBtn i, #studentEmptySyncBtn i').forEach(ic => {
       ic.classList.toggle('fa-spin', syncing);
@@ -3606,6 +3606,20 @@ const App = {
 
   notify(message, type = 'info', title = '', confirmText = 'Đã hiểu') {
     return this.showDialog({ type, title, message, confirmText });
+  },
+
+  // Lỗi thì hiện hộp thoại; tin thường chỉ hiện dòng nhỏ rồi tự tắt, không bắt bấm đóng
+  baoNhanh(chu, kieu = 'tin') {
+    if (kieu === 'loi' || kieu === 'error') { this.notify(chu, 'error', 'Chưa thực hiện được'); return; }
+    if (typeof document === 'undefined' || !document.body || !document.createElement) return;
+    const cu = document.getElementById('baoNhanh');
+    if (cu) cu.remove();
+    const o = document.createElement('div');
+    o.id = 'baoNhanh';
+    o.setAttribute('role', 'status');
+    o.textContent = chu;
+    document.body.appendChild(o);
+    setTimeout(() => o.remove(), 3500);
   },
 
   confirmDialog(message, onConfirm, options = {}) {
@@ -4792,8 +4806,45 @@ const App = {
   },
 
   // 4. Render Router chính
+  // Khung nặng đang mở (ngân hàng câu hỏi, luyện tập, trình sửa nội dung): dữ liệu nền đổi thì vẽ lại phần quanh nó, không dựng lại nó
+  khoaKhungMo() {
+    const u = this.state.currentUser;
+    if (!u || this.state.activeExam || this.state.activeSubmissionDetailId) return '';
+    if (u.role === 'admin') {
+      const t = this.state.adminMainTab;
+      return t === 'chibank' || t === 'noidung' ? `admin|${u.username || ''}|${t}` : '';
+    }
+    if (this.state.studentMainTab !== 'chibank') return '';
+    // Giáo viên vừa đổi câu hoặc đổi môn thì khung cũ không còn đúng, phải dựng lại
+    const sua = (this.state.settings && this.state.settings.suaLuyenTap) || {};
+    return `student|${u.studentId || ''}|${this.getStudentGrade(u)}|${sua.capNhat || 0}|${JSON.stringify(this.noiDungWeb().luyenTap || {})}`;
+  },
+
+  layKhungDangMo() {
+    const k = this._khungMo;
+    if (!k || typeof document === 'undefined' || k.khoa !== this.khoaKhungMo()) return null;
+    const host = document.getElementById(k.hostId);
+    if (!host || host !== k.host || typeof host.remove !== 'function') return null;
+    const chon = document.activeElement;
+    const giuChon = chon && chon !== document.body && typeof host.contains === 'function' && host.contains(chon) ? chon : null;
+    host.remove();
+    return { ...k, giuChon };
+  },
+
+  gheKhung(giu, hostId, moMoi) {
+    const cho = typeof document === 'undefined' ? null : document.getElementById(hostId);
+    if (giu && giu.hostId === hostId && cho && typeof cho.replaceWith === 'function') {
+      cho.replaceWith(giu.host);
+      if (giu.giuChon) try { giu.giuChon.focus({ preventScroll: true }); } catch (_) {}
+      return;
+    }
+    moMoi();
+    this._khungMo = cho ? { khoa: this.khoaKhungMo(), hostId, host: cho } : null;
+  },
+
   render() {
-    this.unmountChiBankIfNeeded();
+    const giu = this.layKhungDangMo();
+    if (!giu) this.unmountChiBankIfNeeded();
     this.closeCustomSelectPopover();
     this.applyAppearance();
     const appContainer = document.getElementById('app');
@@ -4824,9 +4875,8 @@ const App = {
 
     if (this.state.currentUser.role === 'admin') {
       this.renderAdminDashboard(appContainer);
-      if (this.state.adminMainTab === 'chibank') {
-        this.mountChiBankTab(true);
-      }
+      if (this.state.adminMainTab === 'chibank') this.gheKhung(giu, 'chiBankMountHost', () => this.mountChiBankTab(true));
+      if (this.state.adminMainTab === 'noidung') this.gheKhung(giu, 'noiDungMountHost', () => this.mountNoiDungTab());
       this.syncScrollTopButtons();
       this.scheduleIdlePdfPrefetch();
       return;
@@ -4834,9 +4884,7 @@ const App = {
 
     if (this.state.currentUser.role === 'student') {
       this.renderStudentPortal(appContainer);
-      if (this.state.studentMainTab === 'chibank') {
-        this.mountChiBankTab(false);
-      }
+      if (this.state.studentMainTab === 'chibank') this.gheKhung(giu, 'chiBankMountHost', () => this.mountChiBankTab(false));
       this.syncScrollTopButtons();
       this.scheduleIdlePdfPrefetch();
       return;
@@ -4995,7 +5043,6 @@ const App = {
   renderLoginView(container) {
     const activeTab = this.state.loginTab === 'admin' ? 'admin' : 'student';
     const thMeta = this.getThemeMeta();
-    const swatchHex = (this._lastAccentMeta && this._lastAccentMeta.primaryHex) || this.state.accentHex || '#0a5149';
     const deepTab = String(this.state.deepLinkTab || '').toLowerCase().trim();
     let deepLinkNoticeLabel = '';
     if (deepTab === 'btvn' || deepTab === 'homework' || deepTab === 'homeworks') {
@@ -5008,178 +5055,78 @@ const App = {
       deepLinkNoticeLabel = 'Điểm thưởng';
     }
 
+    const nd = this.noiDungWeb();
+    const vao = nd.trangVao;
+    const lh = nd.lienHe;
+    const menu = (nd.menu || []).filter(m => m.hien !== false && m.url);
+    const esc = NoiDung.esc;
+    const zaloHref = lh.zalo ? NoiDung.url(lh.zalo) : '';
+    const tieuDe = `${esc(vao.tieuDe1)}${vao.tieuDe2 ? `<br><em class="hero-em-hl">${esc(vao.tieuDe2)}</em>` : ''}`;
+    const thongBao = NoiDung.thongBao({ vaiTro: 'khach' });
+
     container.innerHTML = `
       <div class="min-h-screen bg-slate-50 flex flex-col justify-between text-slate-900">
-        <!-- Thanh Điều Hướng Cố Định Đồng Bộ 1:1 Với Website Giới Thiệu (https://thanhchi113.github.io/) -->
         <header class="ltac-topbar sticky top-0 z-30">
-          <div class="w-full max-w-[1220px] mx-auto px-3 sm:px-6 h-15 sm:h-[66px] py-2 flex items-center justify-between gap-2 sm:gap-3">
-            <a href="https://thanhchi113.github.io/" target="_blank" rel="noopener noreferrer" class="ltac-brand min-w-0 sm:shrink-0" title="Website chính thức Thầy Huỳnh Thanh Chí — Lớp Toán Anh Chí">
+          <div class="w-full max-w-[1180px] mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3">
+            <a href="${NoiDung.url(lh.website || this.TEACHER_MAIN_WEB_URL)}" target="_blank" rel="noopener noreferrer" class="ltac-brand min-w-0" title="Mở trang web của lớp">
               <span class="ltac-brand-badge"><img src="icons/logo-ch1math.png" alt="Ch1 Math"></span>
               <span class="min-w-0">
-                <span class="ltac-brand-title hidden sm:block truncate">Thầy Huỳnh Thanh Chí</span>
-                <span class="ltac-brand-title sm:hidden text-[15px] leading-tight whitespace-nowrap">Ch1 Math</span>
-                <span class="ltac-brand-sub hidden sm:block truncate">Lớp Toán Anh Chí · Khối 6 – 12</span>
-                <span class="ltac-brand-sub sm:hidden text-[10.5px] whitespace-nowrap">Thầy Thanh Chí</span>
+                <span class="ltac-brand-title truncate">${esc(nd.thuongHieu.tenThay)}</span>
+                <span class="ltac-brand-sub truncate">${esc(nd.thuongHieu.tenLop)}</span>
               </span>
             </a>
-
-            <!-- Menu Liên Kết Hệ Sinh Thái (Desktop) -->
-            <nav class="hidden xl:flex items-center gap-4 text-[13.5px] font-medium text-slate-600 ml-auto mr-1">
-              <a href="https://thanhchi113.github.io/#gioi-thieu" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 transition whitespace-nowrap">Giới thiệu</a>
-              <a href="https://thanhchi113.github.io/#lop-hoc" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 transition whitespace-nowrap">Lớp học</a>
-              <a href="https://thanhchi113.github.io/#thanh-tich" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 transition whitespace-nowrap">Thành tích</a>
-              <a href="https://thanhchi113.github.io/tai-lieu.html" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 transition whitespace-nowrap">Tài liệu</a>
-              <a href="https://thanhchi113.github.io/#tra-cuu-diem" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 transition whitespace-nowrap">Tra cứu điểm</a>
+            <nav class="hidden lg:flex items-center gap-5 text-[13.5px] font-medium text-slate-600 ml-auto">
+              ${menu.map(m => `<a href="${NoiDung.url(m.url)}" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 transition whitespace-nowrap">${esc(m.ten)}</a>`).join('')}
             </nav>
-
-            <!-- Cụm Nút Tiện Ích Đồng Bộ -->
             <div class="flex items-center gap-1.5 shrink-0">
-              <button type="button" id="loginTeacherIntroBtn" onclick="App.showTeacherIntroModal()" class="ui-btn bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 shadow-2xs shrink-0" title="Giới thiệu Thầy Huỳnh Thanh Chí & Website Lớp Toán Anh Chí">
-                <i class="fa-solid fa-address-card text-indigo-600 shrink-0"></i>
-                <span class="hidden sm:inline xl:hidden 2xl:inline">Thầy Chí</span>
+              <button type="button" id="loginQuickThemeBtn" onclick="App.cycleTheme()" class="ui-btn-icon ui-btn-secondary" title="Đổi sáng, dịu, tối (đang: ${thMeta.label})" aria-label="Đổi sáng, dịu, tối">
+                <i class="fa-solid ${thMeta.icon}"></i>
               </button>
-              <button type="button" id="loginIosAppBtn" onclick="App.showIosAppModal()" class="ui-btn bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm shrink-0" title="Quét mã QR & Hướng dẫn tạo App trên điện thoại Android & iOS">
-                <i class="fa-solid fa-qrcode shrink-0"></i>
-                <span class="xs:hidden">QR</span>
-                <span class="hidden xs:inline">App / QR</span>
-              </button>
-              <button type="button" id="loginLayoutBtn" onclick="App.showExamLayoutModal()" class="hidden md:inline-flex ui-btn bg-white border border-slate-200 shadow-2xs hover:bg-indigo-50 text-indigo-700 shrink-0" title="Xem trước & chọn cách hiển thị Đề PDF và Ô điền đáp án">
-                <i class="fa-solid fa-table-columns text-indigo-600 shrink-0"></i>
-                <span class="hidden md:inline">Bố cục</span>
-              </button>
-              <button type="button" id="loginQuickThemeBtn" onclick="App.cycleTheme()" class="ui-btn-icon bg-white border border-slate-200 shadow-2xs hover:bg-slate-100 text-xs font-bold text-slate-700" title="Chuyển nhanh chế độ Giấy vở / Dịu mắt / Tối (${thMeta.label})">
-                <i class="fa-solid ${thMeta.icon} text-indigo-600"></i>
-              </button>
-              <button type="button" id="loginThemeBtn" onclick="App.showThemeModal()" class="ui-btn-icon bg-white border border-slate-200 shadow-2xs hover:bg-slate-100 text-xs font-bold text-slate-700" title="Đổi bộ màu chủ đạo & mức độ tương phản">
-                <span data-appearance-swatch-dot class="w-3.5 h-3.5 rounded-full border border-black/15 shrink-0" style="background:${swatchHex};"></span>
-              </button>
+              ${this.menuThaHtml({
+                ten: 'Mở menu',
+                lop: 'ui-btn-icon ui-btn-secondary',
+                nut: '<i class="fa-solid fa-bars"></i>',
+                muc: [
+                  { icon: 'fa-address-card', chu: `Giới thiệu ${esc(nd.thuongHieu.tenThay)}`, id: 'loginTeacherIntroBtn', lam: 'App.showTeacherIntroModal()' },
+                  ...menu.map(m => ({ icon: 'fa-arrow-up-right-from-square', chu: esc(m.ten), href: m.url })),
+                  '-',
+                  { icon: 'fa-mobile-screen-button', chu: 'Cài lên điện thoại', id: 'loginIosAppBtn', lam: 'App.showIosAppModal()' },
+                  { icon: 'fa-palette', chu: 'Màu sắc', id: 'loginThemeBtn', lam: 'App.showThemeModal()' }
+                ]
+              })}
             </div>
-          </div>
-
-          <!-- Dải Lối Tắt Nhanh Trên Điện Thoại & Tablet (Đồng bộ .mobile-quick-nav của Web giới thiệu) -->
-          <div class="xl:hidden flex items-center gap-1.5 overflow-x-auto no-scrollbar px-3 sm:px-6 pb-2 text-xs">
-            <button type="button" onclick="App.showPublicCurriculumModal()" class="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1.5 rounded-full bg-[#137333] text-white font-bold shrink-0 whitespace-nowrap cursor-pointer">
-              <i class="fa-solid fa-folder-tree text-[10px]"></i><span>Kho Phiếu &amp; Sheet</span>
-            </button>
-            <a href="https://thanhchi113.github.io/#tra-cuu-diem" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1.5 rounded-full bg-indigo-600 text-white font-bold shrink-0 whitespace-nowrap">
-              <i class="fa-solid fa-magnifying-glass text-[10px]"></i><span>Tra cứu điểm</span>
-            </a>
-            <button type="button" onclick="App.showExamLayoutModal()" class="md:hidden inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1.5 rounded-full bg-white border border-slate-200 text-slate-800 font-semibold shrink-0 whitespace-nowrap cursor-pointer">
-              <i class="fa-solid fa-table-columns text-indigo-600 text-[10px]"></i><span>Bố cục thi</span>
-            </button>
-            <a href="https://thanhchi113.github.io/tai-lieu.html" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1.5 rounded-full bg-white border border-slate-200 text-slate-800 font-semibold shrink-0 whitespace-nowrap">
-              <i class="fa-solid fa-book-open text-indigo-600 text-[10px]"></i><span>Tài liệu</span>
-            </a>
-            <a href="https://thanhchi113.github.io/#lop-hoc" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1.5 rounded-full bg-white border border-slate-200 text-slate-800 font-semibold shrink-0 whitespace-nowrap">
-              <i class="fa-regular fa-calendar text-indigo-600 text-[10px]"></i><span>Lịch các lớp</span>
-            </a>
-            <a href="https://thanhchi113.github.io/" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1.5 rounded-full bg-white border border-slate-200 text-slate-800 font-semibold shrink-0 whitespace-nowrap">
-              <i class="fa-solid fa-globe text-indigo-600 text-[10px]"></i><span>Web Giới Thiệu</span>
-            </a>
           </div>
         </header>
 
-        <!-- Phần Thân Chính: Hero Học Thuật + Tờ Giấy Vở Đăng Nhập + Thẻ Đếm Ngược Rời Bên Dưới -->
-        <main class="w-full max-w-[1180px] mx-auto px-3.5 sm:px-6 pt-3 sm:pt-5 pb-6 flex-1">
-          <!-- Tiêu đề gọn trên Điện thoại để vào thẳng ô đăng nhập ngay đầu màn hình -->
-          <div class="lg:hidden mb-3">
-            <span class="ltac-eyebrow">Thầy Huỳnh Thanh Chí · Lớp Toán Anh Chí</span>
-            <h1 class="mt-1.5 text-2xl xs:text-3xl font-extrabold tracking-tight text-slate-900 font-serif leading-[1.12]">
-              Phòng thi trực tuyến.<br><em class="hero-em-hl">Bứt phá điểm 9+ Toán.</em>
-            </h1>
+        <main class="w-full max-w-[1180px] mx-auto px-3.5 sm:px-6 pt-4 sm:pt-7 pb-8 flex-1">
+          ${thongBao.length ? `<div class="mb-4">${NoiDung.thongBaoHtml(thongBao)}</div>` : ''}
+          <div class="lg:hidden mb-4">
+            ${vao.nhan ? `<span class="ltac-eyebrow">${esc(vao.nhan)}</span>` : ''}
+            <h1 class="mt-1.5 text-2xl xs:text-3xl font-extrabold tracking-tight text-slate-900 font-serif leading-[1.12]">${tieuDe}</h1>
           </div>
 
-          <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-9 items-start">
-            <!-- Cột Trái (Desktop): Nội dung giới thiệu đồng bộ 1:1 với Hero trang chủ Thầy Chí -->
-            <div class="order-2 lg:order-1 lg:col-span-7 space-y-4">
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-start">
+            <div class="order-2 lg:order-1 lg:col-span-7 space-y-5 lg:pt-4">
               <div class="hidden lg:block">
-                <span class="ltac-eyebrow">Thầy Huỳnh Thanh Chí · Lớp Toán Anh Chí</span>
-                <h1 class="mt-2.5 text-4xl xl:text-[48px] font-extrabold tracking-tight text-slate-900 font-serif leading-[1.06]">
-                  Phòng thi trực tuyến.<br><em class="hero-em-hl">Bứt phá điểm 9+ Toán.</em>
-                </h1>
+                ${vao.nhan ? `<span class="ltac-eyebrow">${esc(vao.nhan)}</span>` : ''}
+                <h1 class="mt-2.5 text-4xl xl:text-[48px] font-extrabold tracking-tight text-slate-900 font-serif leading-[1.06]">${tieuDe}</h1>
               </div>
-
-              <p class="text-sm sm:text-base text-slate-600 leading-relaxed max-w-2xl">
-                Hệ thống khảo thí và nộp bài tập trực tuyến chính thức của <strong class="text-slate-900">Lớp Toán Anh Chí (Khối 6 – 12)</strong>. Làm chủ đề chuẩn cấu trúc mới (Trắc nghiệm ABCD, Đúng/Sai 4 ý, Trả lời ngắn &amp; Tự luận), nộp ảnh vở BTVN theo từng nhóm lớp và xem lời giải chi tiết chuẩn LaTeX – TikZ.
-              </p>
-
-              <!-- Ghi chú viết tay Patrick Hand giống trang giới thiệu -->
-              <div class="flex items-center gap-2 font-hand text-lg sm:text-xl text-indigo-700">
-                <svg class="w-8 h-5 shrink-0" viewBox="0 0 34 22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M2 12c6-5 14-8 26-6m-5-4 5 4-5 5"/></svg>
-                <span>Theo sát từng học sinh · Bám sát cấu trúc đề 3 phần GDPT 2018</span>
-              </div>
-
-              <!-- 4 Nhãn Lộ Trình Khối 6 – 12 -->
+              ${vao.moTa ? `<p class="whitespace-pre-line text-sm sm:text-base text-slate-600 leading-relaxed max-w-2xl">${esc(vao.moTa)}</p>` : ''}
+              ${vao.ghiChuTay ? `<p class="font-hand text-lg sm:text-xl text-indigo-700">${esc(vao.ghiChuTay)}</p>` : ''}
+              ${(vao.diemManh || []).length ? `
               <div class="flex flex-wrap gap-x-5 gap-y-2 text-xs sm:text-sm font-medium text-slate-600">
-                <span class="inline-flex items-center gap-1.5"><i class="fa-solid fa-layer-group text-indigo-600 text-xs"></i>Toán 6 – 8 nền tảng</span>
-                <span class="inline-flex items-center gap-1.5"><i class="fa-solid fa-circle-check text-indigo-600 text-xs"></i>Luyện thi 9 vào 10</span>
-                <span class="inline-flex items-center gap-1.5"><i class="fa-solid fa-chart-line text-indigo-600 text-xs"></i>Toán 10 – 11 chuyên sâu</span>
-                <span class="inline-flex items-center gap-1.5"><i class="fa-solid fa-star text-indigo-600 text-xs"></i>Luyện thi THPT Quốc Gia</span>
-              </div>
-
-              <!-- Hộp mở nhanh Mã QR & Hướng dẫn Tạo App cho Điện thoại Android & iOS -->
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-0.5">
-                <button type="button" id="loginAndroidPromoCard" onclick="App.showIosAppModal(false, 'android')" class="ltac-card-hover w-full bg-white hover:bg-emerald-50/50 p-3.5 rounded-2xl border border-slate-200 shadow-2xs transition flex items-center justify-between gap-2.5 text-left cursor-pointer group">
-                  <div class="flex items-center gap-3 min-w-0">
-                    <div class="w-10 h-10 rounded-xl bg-emerald-700 text-white flex items-center justify-center shrink-0 shadow-xs">
-                      <i class="fa-brands fa-android text-lg"></i>
-                    </div>
-                    <div class="min-w-0">
-                      <div class="text-xs font-bold text-slate-900 font-serif truncate">Tạo App trên Android</div>
-                      <p class="text-[11px] text-slate-500 mt-0.5 truncate">Samsung, Oppo, Xiaomi • Quét QR</p>
-                    </div>
-                  </div>
-                  <div class="w-8 h-8 rounded-full bg-emerald-50 group-hover:bg-emerald-700 text-emerald-700 group-hover:text-white border border-emerald-200 flex items-center justify-center shrink-0 transition">
-                    <i class="fa-solid fa-qrcode text-xs"></i>
-                  </div>
-                </button>
-
-                <button type="button" id="loginIosPromoCard" onclick="App.showIosAppModal(false, 'ios')" class="ltac-card-hover w-full bg-white hover:bg-indigo-50/50 p-3.5 rounded-2xl border border-slate-200 shadow-2xs transition flex items-center justify-between gap-2.5 text-left cursor-pointer group">
-                  <div class="flex items-center gap-3 min-w-0">
-                    <div class="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-xs">
-                      <i class="fa-brands fa-apple text-lg"></i>
-                    </div>
-                    <div class="min-w-0">
-                      <div class="text-xs font-bold text-slate-900 font-serif truncate">Tạo App trên iPhone / iPad</div>
-                      <p class="text-[11px] text-slate-500 mt-0.5 truncate">Safari iOS • Đọc PDF siêu nét</p>
-                    </div>
-                  </div>
-                  <div class="w-8 h-8 rounded-full bg-indigo-50 group-hover:bg-indigo-600 text-indigo-600 group-hover:text-white border border-indigo-200 flex items-center justify-center shrink-0 transition">
-                    <i class="fa-solid fa-qrcode text-xs"></i>
-                  </div>
-                </button>
-
-                <button type="button" id="loginOpenCurriculumBtn" onclick="App.showPublicCurriculumModal()" class="ltac-card-hover sm:col-span-2 w-full bg-[#fffdf8] hover:bg-emerald-50/60 p-3.5 rounded-2xl border border-[#e2d5c4] shadow-2xs transition flex items-center justify-between gap-3 text-left cursor-pointer group">
-                  <div class="flex items-center gap-3 min-w-0">
-                    <div class="w-10 h-10 rounded-xl bg-[#137333] text-white flex items-center justify-center shrink-0 shadow-xs">
-                      <i class="fa-solid fa-folder-tree text-base"></i>
-                    </div>
-                    <div class="min-w-0">
-                      <div class="text-xs sm:text-sm font-extrabold text-slate-900 font-serif truncate">Kho Phiếu Bài Tập &amp; Lộ Trình (Bảng Sheet / Cây Thư Mục)</div>
-                      <p class="text-[11px] text-slate-500 mt-0.5 truncate">Xem online kiểu Google Drive • Tải PDF để in • Làm bài trực tiếp</p>
-                    </div>
-                  </div>
-                  <span class="px-3 py-1.5 rounded-full bg-emerald-100 group-hover:bg-[#137333] text-[#137333] group-hover:text-white text-xs font-extrabold shrink-0 transition inline-flex items-center gap-1">
-                    <span>Mở Kho</span>
-                    <i class="fa-solid fa-arrow-right text-[10px]"></i>
-                  </span>
-                </button>
-              </div>
+                ${vao.diemManh.map(d => `<span class="inline-flex items-center gap-1.5"><i class="fa-solid ${this.iconAnToan(d.icon, 'fa-circle-check')} text-indigo-600 text-xs"></i>${esc(d.chu)}</span>`).join('')}
+              </div>` : ''}
+              ${(vao.hienKhoPhieu !== false || vao.hienCaiApp !== false) ? `
+              <div class="flex flex-wrap gap-2">
+                ${vao.hienKhoPhieu !== false ? `<button type="button" id="loginOpenCurriculumBtn" onclick="App.showPublicCurriculumModal()" class="ui-btn ui-btn-secondary"><i class="fa-solid fa-folder-tree"></i><span>Xem kho phiếu bài tập</span></button>` : ''}
+                ${vao.hienCaiApp !== false ? `<button type="button" onclick="App.showIosAppModal()" class="ui-btn ui-btn-secondary"><i class="fa-solid fa-mobile-screen-button"></i><span>Cài lên điện thoại</span></button>` : ''}
+              </div>` : ''}
             </div>
 
-            <!-- Cột Phải (Trên cùng ở Mobile): Tờ Giấy Vở Đăng Nhập + Thẻ Lịch Thi Đếm Ngược Rời Bên Dưới -->
-            <div class="order-1 lg:order-2 lg:col-span-5 space-y-3.5">
-              <div class="ltac-notebook-sheet py-5 px-5 sm:py-5 sm:px-7">
-                <div class="flex items-center justify-between gap-2 pb-3.5 mb-4 border-b border-dashed border-slate-200">
-                  <div class="flex items-center gap-2.5 min-w-0">
-                    <span class="ltac-brand-badge" style="height:36px;"><img src="icons/logo-ch1math.png" alt="Ch1 Math"></span>
-                    <div class="min-w-0">
-                      <div class="font-serif font-bold text-sm sm:text-base text-slate-900 leading-tight truncate">Đăng Nhập Phòng Thi</div>
-                      <div class="text-[11px] text-slate-500 truncate">Nhận đề thi, nộp BTVN &amp; xem điểm</div>
-                    </div>
-                  </div>
-                  <span class="font-hand text-base sm:text-lg text-indigo-600 shrink-0 -rotate-2">Khối 6 – 12</span>
-                </div>
+            <div class="order-1 lg:order-2 lg:col-span-5 space-y-4">
+              <div class="ltac-notebook-sheet py-5 px-5 sm:px-7">
+                <div class="font-serif font-bold text-lg text-slate-900 leading-tight mb-3.5">Đăng nhập</div>
 
                 <!-- Chuyển Cổng Học Sinh / Giáo Viên dạng Pill -->
                 <div class="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-full border border-slate-200/90 mb-4">
@@ -5235,7 +5182,7 @@ const App = {
                   </div>
 
                   <button type="submit" class="ui-btn-lg w-full mt-2 text-white bg-indigo-600 hover:bg-indigo-700">
-                    <span>Vào Phòng Thi &amp; BTVN</span>
+                    <span>Đăng nhập</span>
                     <i class="fa-solid fa-arrow-right text-xs"></i>
                   </button>
                 </form>
@@ -5276,80 +5223,35 @@ const App = {
                   </div>
 
                   <button type="submit" class="ui-btn-lg w-full mt-2 text-amber-300 bg-[#0f172a] hover:bg-[#1e3a8a] border border-blue-500/40">
-                    <span>Đăng Nhập Quản Trị Giáo Viên</span>
+                    <span>Đăng nhập trang giáo viên</span>
                     <i class="fa-solid fa-arrow-right text-xs"></i>
                   </button>
                 </form>
 
-                <div class="mt-4 pt-3 border-t border-dashed border-slate-200 flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                  <span>Chưa có mã HS? Nhắn Zalo Thầy Chí</span>
-                  <a href="https://zalo.me/0905957716" target="_blank" rel="noopener noreferrer" class="font-bold text-indigo-700 hover:underline whitespace-nowrap">${this.TEACHER_PHONE}</a>
-                </div>
+                ${(zaloHref || lh.sdt) ? `
+                <div class="mt-4 pt-3 border-t border-dashed border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                  <span>Chưa có mã học sinh? Nhắn Zalo</span>
+                  ${zaloHref ? `<a href="${zaloHref}" target="_blank" rel="noopener noreferrer" class="font-bold text-indigo-700 hover:underline whitespace-nowrap">${esc(lh.sdt || 'Mở Zalo')}</a>` : `<strong>${esc(lh.sdt)}</strong>`}
+                </div>` : ''}
               </div>
 
-              <!-- Khối Lịch Thi & Đếm Ngược Kỳ Thi THPT QG (Hiển thị rời bên dưới ô đăng nhập) -->
+              ${vao.hienDemNguoc !== false ? `
               <div id="thptCountdownMount" class="w-full">
                 ${this.renderThptCountdownWidgetHtml()}
-              </div>
+              </div>` : ''}
             </div>
           </div>
 
-          <!-- Dải Thống Kê Đỏ Đô & Vàng Học Thuật (Đồng bộ #stats-container của Web giới thiệu) -->
-          <div class="ltac-crimson-banner rounded-2xl sm:rounded-[20px] mt-7 sm:mt-10 grid grid-cols-2 lg:grid-cols-4 overflow-hidden">
-            <div class="p-4 sm:p-6">
-              <b class="block font-serif font-extrabold text-2xl sm:text-4xl text-[#ffe27d] leading-none">130+</b>
-              <span class="block text-xs sm:text-sm text-[#f7ebe0] mt-1.5 leading-snug opacity-95">học sinh đang theo học Khối 6 – 12</span>
-            </div>
-            <div class="p-4 sm:p-6 border-l border-dashed border-white/20">
-              <b class="block font-serif font-extrabold text-2xl sm:text-4xl text-[#ffe27d] leading-none">13</b>
-              <span class="block text-xs sm:text-sm text-[#f7ebe0] mt-1.5 leading-snug opacity-95">nhóm lớp &amp; ca học phân hóa năng lực</span>
-            </div>
-            <div class="p-4 sm:p-6 border-t lg:border-t-0 lg:border-l border-dashed border-white/20">
-              <b class="block font-serif font-extrabold text-2xl sm:text-4xl text-[#ffe27d] leading-none">3 – 4</b>
-              <span class="block text-xs sm:text-sm text-[#f7ebe0] mt-1.5 leading-snug opacity-95">phần đề thi chuẩn cấu trúc Bộ GD&amp;ĐT</span>
-            </div>
-            <div class="p-4 sm:p-6 border-t lg:border-t-0 border-l border-dashed border-white/20">
-              <b class="block font-serif font-extrabold text-2xl sm:text-4xl text-[#ffe27d] leading-none">24/7</b>
-              <span class="block text-xs sm:text-sm text-[#f7ebe0] mt-1.5 leading-snug opacity-95">chấm điểm tự động &amp; xem lời giải PDF</span>
-            </div>
-          </div>
+          ${vao.hienSoLieu !== false && (vao.soLieu || []).length ? `
+          <div class="ltac-crimson-banner rounded-2xl mt-7 sm:mt-10 dai-so-lieu">
+            ${vao.soLieu.map(s => `<div><b class="font-serif">${esc(s.so)}</b><span>${esc(s.chu)}</span></div>`).join('')}
+          </div>` : ''}
         </main>
 
-        <!-- Chân Trang Học Thuật Đồng Bộ Với Website Giới Thiệu (https://thanhchi113.github.io/) -->
-        <footer class="border-t border-slate-200 bg-slate-100/80 py-6 px-3.5 sm:px-6 text-xs text-slate-600">
-          <div class="w-full max-w-[1180px] mx-auto space-y-4">
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <a href="https://thanhchi113.github.io/" target="_blank" rel="noopener noreferrer" class="ltac-brand">
-                <span class="ltac-brand-badge" style="height:32px;padding:2px 5px;border-radius:8px;"><img src="icons/logo-ch1math.png" alt="Ch1 Math"></span>
-                <span class="font-serif font-bold text-sm sm:text-base text-indigo-700">Thầy Huỳnh Thanh Chí — Lớp Toán Anh Chí</span>
-              </a>
-              <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs font-medium text-slate-600">
-                <a href="https://thanhchi113.github.io/" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 hover:underline">Website chính thức</a>
-                <a href="https://thanhchi113.github.io/#lop-hoc" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 hover:underline">Lịch các lớp</a>
-                <a href="https://thanhchi113.github.io/#thanh-tich" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 hover:underline">Bảng vàng 9+</a>
-                <a href="https://thanhchi113.github.io/tai-lieu.html" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 hover:underline">Kho tài liệu</a>
-                <a href="https://thanhchi113.github.io/#tra-cuu-diem" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 hover:underline">Tra cứu điểm</a>
-              </div>
-            </div>
-
-            <div class="pt-3.5 border-t border-dashed border-slate-300/80 flex flex-wrap items-center justify-between gap-3">
-              <div class="flex flex-wrap items-center gap-2.5">
-                <span class="font-hand text-base sm:text-lg text-indigo-700 mr-1">Liên hệ trực tiếp với Thầy Chí:</span>
-                <a href="https://zalo.me/0905957716" target="_blank" rel="noopener noreferrer" class="ltac-contact-pill">
-                  <span class="w-6 h-6 rounded-full bg-[#0068ff] text-white inline-flex items-center justify-center text-[11px] shrink-0"><i class="fa-solid fa-comment-dots"></i></span>
-                  <span><strong>Zalo:</strong> ${this.TEACHER_PHONE}</span>
-                </a>
-                <a href="mailto:${this.ADMIN_RECOVERY_EMAIL}" class="ltac-contact-pill">
-                  <span class="w-6 h-6 rounded-full bg-indigo-600 text-white inline-flex items-center justify-center text-[11px] shrink-0"><i class="fa-solid fa-envelope"></i></span>
-                  <span class="break-all"><strong>Email:</strong> ${this.ADMIN_RECOVERY_EMAIL}</span>
-                </a>
-              </div>
-              <span class="text-[11px] text-slate-500">&copy; 2026 Lớp Toán Anh Chí · Toán 6 – 12</span>
-            </div>
-          </div>
-        </footer>
+        ${this.chanTrangHtml()}
       </div>
     `;
+    this.veCongThucTrangRieng(container);
     this.startThptCountdownTicker();
   },
 
@@ -6506,6 +6408,7 @@ const App = {
   },
 
   toggleAdminStudentViewMode(enable, opts = {}) {
+    if (this.hoiTruocKhiRoi(() => this.toggleAdminStudentViewMode(enable, opts))) return false;
     const nextState = typeof enable === 'boolean' ? enable : !this.state.adminPreviewAsStudent;
     if (nextState) {
       if (!this.state.currentUser) return false;
@@ -6605,47 +6508,19 @@ const App = {
     const stuId = String(this.state.adminPreviewStudentId || '');
     const studentsList = Array.isArray(this.state.students) ? this.state.students : [];
     return `
-      <div id="teacherStudentPreviewBar" class="rounded-2xl p-3 sm:p-4 bg-gradient-to-r from-[#3d0709] via-[#650f12] to-[#3d0709] text-white border-2 border-[#ffe27d]/80 shadow-md flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div class="flex items-start sm:items-center gap-3 min-w-0">
-          <div class="w-10 h-10 rounded-xl bg-[#ffe27d] text-[#3d0709] flex items-center justify-center shrink-0 font-extrabold shadow-xs">
-            <i class="fa-solid fa-eye text-base"></i>
-          </div>
-          <div class="min-w-0">
-            <div class="flex flex-wrap items-center gap-2">
-              <span class="px-2 py-0.5 rounded-md bg-[#ffe27d] text-[#3d0709] text-[10px] font-extrabold uppercase tracking-wider">Chế độ Giáo Viên Xem Thử</span>
-              <span class="font-extrabold text-xs sm:text-sm text-white truncate">Đang xem giao diện Học Sinh (không cần đăng xuất)</span>
-            </div>
-            <p class="text-[11px] text-[#ffe27d]/90 mt-0.5">Chọn Khối hoặc Học sinh cụ thể bên dưới để kiểm tra đúng đề thi, BTVN, Bảng Sheet &amp; Cây Thư Mục được phân quyền.</p>
-          </div>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-1.5 shrink-0">
-          <div class="inline-flex flex-wrap items-center gap-1 bg-black/25 p-1 rounded-xl border border-white/15">
-            ${[
-              { val: 'ALL', label: 'Tất cả Khối' },
-              { val: '12', label: 'HS Khối 12' },
-              { val: '11', label: 'HS Khối 11' },
-              { val: '10', label: 'HS Khối 10' },
-              { val: '9', label: 'HS Khối 9' }
-            ].map(opt => `
-              <button type="button" onclick="App.setAdminPreviewTarget({ grade: '${opt.val}' })" class="px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition cursor-pointer ${gCur === opt.val ? 'bg-[#ffe27d] text-[#3d0709] shadow-2xs' : 'text-[#fbf7ef] hover:bg-white/15'}">
-                ${opt.label}
-              </button>
-            `).join('')}
-          </div>
-
-          <select aria-label="Chọn học sinh cụ thể để xem như học sinh đó" onchange="App.setAdminPreviewTarget({ studentId: this.value })" class="px-2.5 py-1.5 rounded-xl bg-white text-slate-900 font-bold text-xs border border-[#ffe27d] outline-none cursor-pointer max-w-[210px]">
-            <option value="" ${!stuId ? 'selected' : ''}>-- Hoặc chọn 1 Học sinh (${studentsList.length}) --</option>
-            ${studentsList.map(s => `
-              <option value="${this.escapeHtmlAttr(s.studentId)}" ${stuId === s.studentId ? 'selected' : ''}>
-                [${this.escapeHtmlAttr(s.studentId)}] ${this.escapeHtmlAttr(s.fullName)} (${this.escapeHtmlAttr(s.className || ('K' + this.getStudentGrade(s)))})
-              </option>
-            `).join('')}
+      <div id="teacherStudentPreviewBar" class="thanh-xem-thu">
+        <div class="min-w-0"><i class="fa-solid fa-eye"></i> <strong>Đang xem như học sinh</strong></div>
+        <div class="flex flex-wrap items-center gap-2">
+          <select aria-label="Xem theo khối" onchange="App.setAdminPreviewTarget({ grade: this.value })" class="o-chon">
+            ${stuId ? '<option value="" selected>Theo học sinh đã chọn</option>' : ''}
+            <option value="ALL" ${gCur === 'ALL' ? 'selected' : ''}>Tất cả khối</option>
+            ${[12, 11, 10, 9, 8, 7, 6].map(g => `<option value="${g}" ${gCur === String(g) ? 'selected' : ''}>Khối ${g}</option>`).join('')}
           </select>
-
-          <button type="button" id="exitStudentPreviewBtn" onclick="App.toggleAdminStudentViewMode(false)" class="px-3.5 py-2 rounded-xl bg-[#ffe27d] hover:bg-amber-200 text-[#3d0709] font-extrabold text-xs shadow-sm inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
-            <i class="fa-solid fa-user-shield"></i><span>Quay Lại Trang Giáo Viên</span>
-          </button>
+          <select aria-label="Xem như một học sinh cụ thể" onchange="App.setAdminPreviewTarget({ studentId: this.value })" class="o-chon max-w-[210px]">
+            <option value="" ${!stuId ? 'selected' : ''}>Chọn một học sinh</option>
+            ${studentsList.map(s => `<option value="${this.escapeHtmlAttr(s.studentId)}" ${stuId === s.studentId ? 'selected' : ''}>${this.escapeHtmlAttr(s.fullName)} (${this.escapeHtmlAttr(s.studentId)})</option>`).join('')}
+          </select>
+          <button type="button" id="exitStudentPreviewBtn" onclick="App.toggleAdminStudentViewMode(false)" class="ui-btn ui-btn-primary"><i class="fa-solid fa-arrow-left"></i><span>Về trang giáo viên</span></button>
         </div>
       </div>
     `;
@@ -7732,7 +7607,7 @@ const App = {
           ${isAdmin ? `
             <button type="button" onclick="App.showAddHomeworkModal({ itemKind: 'reading' })"
               class="mt-4 px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold shadow-xs inline-flex items-center gap-1.5 cursor-pointer">
-              <i class="fa-solid fa-plus"></i><span>Gửi Tài Liệu Tự Đọc Đầu Tiên</span>
+              <i class="fa-solid fa-plus"></i><span>Gửi tài liệu đầu tiên</span>
             </button>
           ` : ''}
         </div>
@@ -7793,13 +7668,13 @@ const App = {
                   ${hasPdf ? `
                     <button type="button" onclick="App.openHomeworkPdf('${doc.id}')"
                       class="px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold shadow-2xs inline-flex items-center gap-1.5 cursor-pointer transition">
-                      <i class="fa-solid fa-eye text-[11px]"></i><span>Đọc Online</span>
+                      <i class="fa-solid fa-eye text-[11px]"></i><span>Đọc</span>
                     </button>
                   ` : ''}
                   ${hasPdf && canDownload ? `
-                    <button type="button" onclick="App.downloadHomeworkVariantPdf('${doc.id}', 'primary')"
+                    <button type="button" onclick="App.downloadHomeworkPdf('${doc.id}')"
                       class="px-3 py-1.5 rounded-xl bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition">
-                      <i class="fa-solid fa-download text-[11px]"></i><span>Tải Về</span>
+                      <i class="fa-solid fa-download text-[11px]"></i><span>Tải về</span>
                     </button>
                   ` : (hasPdf && !canDownload ? `
                     <span class="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-500 text-[11px] font-semibold">
@@ -7839,110 +7714,57 @@ const App = {
     const cFilter = isAdmin ? (this.state.readingClassFilter || 'ALL') : 'ALL';
     const tFilter = isAdmin ? (this.state.readingTopicFilter || 'ALL') : (this.state.studentReadingTopicFilter || 'ALL');
     const q = isAdmin ? (this.state.readingSearchQuery || '') : (this.state.studentReadingSearchQuery || '');
-    const topics = [...new Set([...this.READING_TOPIC_PRESETS, ...allReadings.map(d => d.readingTopic).filter(Boolean)])];
+    const demChuDe = {};
+    allReadings.forEach(d => { if (d.readingTopic) demChuDe[d.readingTopic] = (demChuDe[d.readingTopic] || 0) + 1; });
+    const topics = [...new Set([...this.READING_TOPIC_PRESETS, ...Object.keys(demChuDe)])]
+      .filter(tp => demChuDe[tp] || String(tFilter).toLowerCase() === String(tp).toLowerCase());
     const allClasses = this.getClassGroups().map(g => g.name);
-    const gradesPresent = [12, 11, 10, 9, 8, 7, 6];
+    const muc = isAdmin ? null : (this.noiDungWeb().muc || []).find(m => m.key === 'readings');
+    const dangLoc = gFilter !== 'ALL' || cFilter !== 'ALL' || tFilter !== 'ALL' || Boolean(q);
 
     return `
-      <section id="${isAdmin ? 'adminReadingLibrarySection' : 'studentReadingLibrarySection'}" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div class="p-5 sm:p-6 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-gradient-to-r from-teal-50/70 via-white to-amber-50/40">
-          <div>
-            <h3 class="text-lg font-bold text-slate-900 flex flex-wrap items-center gap-2">
-              <span><i class="fa-solid fa-book-bookmark text-teal-700 mr-2"></i>Tài Liệu Tự Đọc (${allReadings.length})</span>
-              <span class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-teal-50 text-teal-800 border border-teal-200">Tách riêng khỏi Chuyên Đề</span>
-            </h3>
-            <p class="text-xs text-slate-500 mt-0.5">
-              ${isAdmin
-                ? 'Nơi Giáo viên gửi thêm sổ tay công thức, tài liệu đọc thêm, bài giảng bổ sung và tài liệu tham khảo PDF / Drive cho từng Khối hoặc Nhóm lớp.'
-                : 'Kho tài liệu tự đọc, sổ tay công thức và bài giảng bổ sung do Thầy Chí gửi thêm dành riêng cho bạn.'}
-            </p>
-          </div>
-          <div class="flex flex-wrap items-center gap-2">
-            ${isAdmin ? `
-              <button type="button" onclick="App.toggleAdminStudentViewMode(true, { studentMainTab: 'readings' })"
-                class="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 cursor-pointer">
-                <i class="fa-solid fa-user-graduate"></i><span>Xem Như HS</span>
-              </button>
-              <button type="button" id="openAddReadingDocBtn" onclick="App.showAddHomeworkModal({ itemKind: 'reading' })"
-                class="px-3.5 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-xs font-extrabold shadow-sm transition inline-flex items-center gap-1.5 cursor-pointer">
-                <i class="fa-solid fa-file-circle-plus"></i><span>Gửi Tài Liệu Tự Đọc</span>
-              </button>
-            ` : `
-              <button type="button" onclick="App.syncFromCloud({ manual: true })"
-                class="ui-btn bg-teal-700 hover:bg-teal-800 text-white shadow-xs shrink-0">
-                <i class="fa-solid fa-arrows-rotate ${this.state.cloudSyncStatus === 'syncing' ? 'fa-spin' : ''}"></i>
-                <span>Cập nhật tài liệu</span>
-              </button>
-            `}
-          </div>
-        </div>
+      <section id="${isAdmin ? 'adminReadingLibrarySection' : 'studentReadingLibrarySection'}" class="khung-muc bg-white rounded-2xl border border-slate-200 shadow-sm">
+        ${this.dauMucHtml({
+          icon: 'fa-book-bookmark',
+          ten: isAdmin ? 'Tài liệu tự đọc' : NoiDung.esc((muc && muc.ten) || 'Tài liệu tự đọc'),
+          dem: allReadings.length,
+          moTa: isAdmin ? 'Sổ tay công thức, bài đọc thêm và tài liệu tham khảo gửi cho từng khối hoặc nhóm lớp.' : NoiDung.esc((muc && muc.moTa) || ''),
+          phai: isAdmin ? `<button type="button" id="openAddReadingDocBtn" onclick="App.showAddHomeworkModal({ itemKind: 'reading' })" class="ui-btn ui-btn-primary"><i class="fa-solid fa-file-circle-plus"></i><span>Gửi tài liệu</span></button>` : ''
+        })}
 
-        <div class="p-4 sm:p-5 border-b border-slate-100 bg-slate-50/70 space-y-2.5">
-          <!-- Lọc Khối & Chủ đề tự đọc -->
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-1.5">
-              <button type="button" onclick="App.onReadingFilterInput('${scope}', 'grade', 'ALL')"
-                class="px-2.5 py-1 rounded-full text-xs font-bold transition cursor-pointer ${gFilter === 'ALL' ? 'bg-teal-700 text-white shadow-2xs' : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'}">
-                Tất cả Khối (${allReadings.length})
-              </button>
-              ${gradesPresent.map(g => {
-                const cnt = allReadings.filter(d => Number(d.grade || 12) === g).length;
-                if (!isAdmin && cnt === 0) return '';
-                return `
-                  <button type="button" onclick="App.onReadingFilterInput('${scope}', 'grade', '${g}')"
-                    class="px-2.5 py-1 rounded-full text-xs font-bold transition cursor-pointer ${String(gFilter) === String(g) ? 'bg-teal-700 text-white shadow-2xs' : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'}">
-                    Khối ${g} (${cnt})
-                  </button>
-                `;
-              }).join('')}
-            </div>
-
-            ${isAdmin ? `
-              <div class="flex items-center bg-white rounded-xl px-3 py-1.5 border border-slate-200 text-xs">
-                <span class="text-slate-400 mr-1.5 font-medium"><i class="fa-solid fa-people-roof mr-1 text-teal-600"></i>Lớp:</span>
-                <select onchange="App.onReadingFilterInput('admin', 'class', this.value)" class="bg-transparent font-bold text-slate-700 outline-none cursor-pointer">
-                  <option value="ALL" ${cFilter === 'ALL' ? 'selected' : ''}>Tất cả nhóm lớp</option>
-                  ${allClasses.map(c => `<option value="${this.escapeHtmlAttr(c)}" ${this.isSameClassName(cFilter, c) ? 'selected' : ''}>Lớp ${this.escapeHtmlAttr(c)}</option>`).join('')}
-                </select>
-              </div>
-            ` : ''}
-          </div>
-
-          <div class="flex flex-wrap items-center gap-1.5">
-            <button type="button" onclick="App.onReadingFilterInput('${scope}', 'topic', 'ALL')"
-              class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${tFilter === 'ALL' ? 'bg-[#650f12] text-[#ffe27d] border-[#650f12]' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'}">
-              Mọi chủ đề
-            </button>
-            ${topics.map(tp => `
-              <button type="button" onclick="App.onReadingFilterInput('${scope}', 'topic', '${this.escapeHtmlAttr(tp)}')"
-                class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${String(tFilter).toLowerCase() === String(tp).toLowerCase() ? 'bg-[#650f12] text-[#ffe27d] border-[#650f12]' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'}">
-                ${this.escapeHtmlAttr(tp)}
-              </button>
-            `).join('')}
-          </div>
-
-          <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
-            <div class="flex-1 relative">
-              <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-2.5 text-slate-400 text-xs"></i>
+        ${allReadings.length > 0 || dangLoc ? `
+        <div class="thanh-loc">
+          ${this.renderExamGradePillsHtml(allReadings, gFilter, isAdmin ? 'App.locTaiLieuGv' : 'App.locTaiLieuHs')}
+          ${topics.length > 1 || tFilter !== 'ALL' ? `
+          <div class="nhom-nut" role="group" aria-label="Chủ đề">
+            <button type="button" onclick="App.onReadingFilterInput('${scope}', 'topic', 'ALL')" class="${tFilter === 'ALL' ? 'dang-chon' : ''}">Mọi chủ đề</button>
+            ${topics.map(tp => `<button type="button" onclick="App.onReadingFilterInput('${scope}', 'topic', '${this.jsId(tp)}')" class="${String(tFilter).toLowerCase() === String(tp).toLowerCase() ? 'dang-chon' : ''}">${this.escapeHtmlAttr(tp)}${this.demHtml(demChuDe[tp] || 0)}</button>`).join('')}
+          </div>` : ''}
+          <div class="flex flex-wrap sm:flex-nowrap items-center gap-2">
+            <div class="o-tim">
+              <i class="fa-solid fa-magnifying-glass"></i>
               <input id="${isAdmin ? 'adminReadingSearchInput' : 'studentReadingSearchInput'}" type="text"
                 oninput="App.onReadingFilterInput('${scope}', 'query', this.value)"
-                placeholder="Tìm tên tài liệu tự đọc, sổ tay công thức, chủ đề, tên file PDF..."
-                value="${this.escapeHtmlAttr(q)}"
-                class="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium focus:border-teal-600 outline-none transition" />
+                placeholder="Tìm tên tài liệu, chủ đề" aria-label="Tìm tài liệu" value="${this.escapeHtmlAttr(q)}" />
             </div>
-            <button type="button" onclick="App.resetReadingFilter('${scope}')"
-              class="px-3.5 py-2 bg-slate-200/80 hover:bg-slate-300 text-slate-700 rounded-xl text-xs font-bold transition inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0">
-              <i class="fa-solid fa-rotate-left"></i><span>Đặt lại</span>
-            </button>
+            ${isAdmin ? `
+              <select onchange="App.onReadingFilterInput('admin', 'class', this.value)" class="o-chon" aria-label="Lọc theo nhóm lớp">
+                <option value="ALL" ${cFilter === 'ALL' ? 'selected' : ''}>Tất cả nhóm lớp</option>
+                ${allClasses.map(c => `<option value="${this.escapeHtmlAttr(c)}" ${this.isSameClassName(cFilter, c) ? 'selected' : ''}>Lớp ${this.escapeHtmlAttr(c)}</option>`).join('')}
+              </select>` : ''}
+            ${this.nutDatLaiHtml(`App.resetReadingFilter('${scope}')`, dangLoc)}
           </div>
-        </div>
+        </div>` : ''}
 
-        <div id="${isAdmin ? 'adminReadingListContainer' : 'studentReadingListContainer'}" class="p-4 sm:p-6">
+        <div id="${isAdmin ? 'adminReadingListContainer' : 'studentReadingListContainer'}" class="p-4 sm:p-5">
           ${this.renderReadingCardsHtml(scope)}
         </div>
       </section>
     `;
   },
+
+  locTaiLieuGv(loai, v) { this.onReadingFilterInput('admin', loai, v); },
+  locTaiLieuHs(loai, v) { this.onReadingFilterInput('student', loai, v); },
 
   launchWorksheetDirectPractice(hwId) {
     const hw = this.findHomeworkById(hwId);
@@ -8957,83 +8779,40 @@ const App = {
     const goalPct = nextGoal ? Math.min(100, Math.round((stats.availablePoints / Math.max(1, nextGoal.cost)) * 100)) : 100;
 
     return `
-      <section class="space-y-5" id="studentRewardsSection">
-        <!-- Thẻ tổng quan điểm tích lũy & tiến độ -->
-        <div class="bg-gradient-to-br from-amber-500 via-orange-500 to-rose-500 rounded-2xl p-4 sm:p-6 text-white shadow-lg">
-          <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-            <div class="space-y-1.5">
-              <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/20 backdrop-blur-xs text-xs font-extrabold">
-                <i class="fa-solid ${stats.tier.icon}"></i>
-                <span>Danh hiệu: ${stats.tier.name}</span>
-              </div>
-              <h3 class="text-xl sm:text-2xl font-extrabold flex items-center gap-2">
-                <span>Kho Điểm Tích Lũy &amp; Đổi Phần Thưởng</span>
-              </h3>
-              <p class="text-xs sm:text-sm text-white/90">
-                Làm đề đạt từ 5,0đ trở lên và giữ kỷ luật phòng thi (0 rời màn hình, 0 chụp màn hình) để tích sao đổi quà!
-              </p>
-            </div>
-            <div class="grid grid-cols-3 gap-2 sm:gap-3 shrink-0">
-              <div class="bg-white/15 backdrop-blur-xs rounded-xl p-2.5 sm:p-3 text-center border border-white/20">
-                <div class="text-[11px] text-white/85 font-semibold">Khả dụng</div>
-                <div id="studentAvailablePointsVal" class="text-xl sm:text-2xl font-extrabold font-mono inline-flex items-center justify-center gap-1">
-                  <span>${stats.availablePoints}</span>
-                  <i class="fa-solid fa-star text-sm text-amber-200"></i>
-                </div>
-              </div>
-              <div class="bg-white/15 backdrop-blur-xs rounded-xl p-2.5 sm:p-3 text-center border border-white/20">
-                <div class="text-[11px] text-white/85 font-semibold">Tổng tích lũy</div>
-                <div class="text-xl sm:text-2xl font-extrabold font-mono">${stats.totalAccumulated}</div>
-              </div>
-              <div class="bg-white/15 backdrop-blur-xs rounded-xl p-2.5 sm:p-3 text-center border border-white/20">
-                <div class="text-[11px] text-white/85 font-semibold">Đã đổi quà</div>
-                <div class="text-xl sm:text-2xl font-extrabold font-mono">${stats.spentPoints}</div>
-              </div>
-            </div>
+      <section class="space-y-4" id="studentRewardsSection">
+        <div class="ltac-crimson-banner chao-hs">
+          <div class="min-w-0">
+            <h2 class="font-serif">Điểm thưởng của em</h2>
+            <p><i class="fa-solid ${stats.tier.icon}"></i> Danh hiệu ${stats.tier.name}</p>
           </div>
-
+          <div class="chao-so chao-so-tinh">
+            <div><b id="studentAvailablePointsVal">${stats.availablePoints}</b><span>Còn dùng được</span></div>
+            <div><b>${stats.totalAccumulated}</b><span>Đã tích được</span></div>
+            <div><b>${stats.spentPoints}</b><span>Đã đổi quà</span></div>
+          </div>
           ${nextGoal ? `
-            <div class="mt-4 pt-3.5 border-t border-white/20 space-y-1.5">
-              <div class="flex items-center justify-between gap-2 text-xs font-bold">
-                <span class="truncate">Mục tiêu tiếp theo: ${nextGoal.title} (${nextGoal.cost} điểm)</span>
-                <span class="font-mono shrink-0">${stats.availablePoints >= nextGoal.cost ? 'Đủ điểm đổi!' : `Còn thiếu ${nextGoal.cost - stats.availablePoints} điểm`}</span>
+            <div class="w-full space-y-1.5 text-[13px]">
+              <div class="flex items-center justify-between gap-2">
+                <span class="truncate">Món tiếp theo: ${nextGoal.title}</span>
+                <span class="shrink-0 font-bold">${stats.availablePoints >= nextGoal.cost ? 'Đủ điểm đổi' : `Còn thiếu ${nextGoal.cost - stats.availablePoints} điểm`}</span>
               </div>
-              <div class="w-full h-2.5 rounded-full bg-black/20 overflow-hidden">
-                <div class="h-full rounded-full bg-white transition-all duration-300" style="width:${goalPct}%"></div>
-              </div>
-            </div>
-          ` : ''}
+              <div class="w-full h-2 rounded-full bg-black/25 overflow-hidden"><div class="h-full rounded-full bg-[#ffe27d]" style="width:${goalPct}%"></div></div>
+            </div>` : ''}
         </div>
 
-        <!-- Quy tắc cộng điểm minh bạch -->
-        <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-xs space-y-2.5">
-          <div class="text-xs font-extrabold uppercase tracking-wider text-indigo-700 flex items-center gap-1.5">
-            <i class="fa-solid fa-star text-amber-500"></i>
-            <span>Bảng Quy Đổi Điểm Thưởng (Tính lượt điểm cao nhất của mỗi đề)</span>
-          </div>
-          <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
-            <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-              <div class="font-bold text-slate-700">Đạt &ge; 5,0đ</div>
-              <div class="font-extrabold text-indigo-600 font-mono mt-0.5 inline-flex items-center gap-1"><i class="fa-solid fa-star text-amber-500 text-[10px]"></i><span>+10 điểm</span></div>
-            </div>
-            <div class="p-2.5 rounded-xl bg-blue-50/60 border border-blue-200">
-              <div class="font-bold text-blue-800">Khá &ge; 7,0đ</div>
-              <div class="font-extrabold text-blue-700 font-mono mt-0.5 inline-flex items-center gap-1"><i class="fa-solid fa-star text-amber-500 text-[10px]"></i><span>+20 điểm</span></div>
-            </div>
-            <div class="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
-              <div class="font-bold text-emerald-800">Giỏi &ge; 8,0đ</div>
-              <div class="font-extrabold text-emerald-700 font-mono mt-0.5 inline-flex items-center gap-1"><i class="fa-solid fa-star text-amber-500 text-[10px]"></i><span>+30 điểm</span></div>
-            </div>
-            <div class="p-2.5 rounded-xl bg-amber-50/80 border border-amber-200">
-              <div class="font-bold text-amber-900">Xuất sắc &ge; 9,0đ</div>
-              <div class="font-extrabold text-amber-700 font-mono mt-0.5 inline-flex items-center gap-1"><i class="fa-solid fa-star text-amber-500 text-[10px]"></i><span>+45–50 điểm</span></div>
-            </div>
-            <div class="col-span-2 sm:col-span-1 p-2.5 rounded-xl bg-purple-50/70 border border-purple-200">
-              <div class="font-bold text-purple-900">0 Vi phạm / Chụp MH</div>
-              <div class="font-extrabold text-purple-700 font-mono mt-0.5 inline-flex items-center gap-1"><i class="fa-solid fa-shield-heart text-purple-600 text-[10px]"></i><span>+5 điểm kỷ luật</span></div>
-            </div>
-          </div>
-        </div>
+        <details class="gap-mo">
+          <summary>Cách tính điểm thưởng</summary>
+          <p>Mỗi đề tính theo lượt có điểm cao nhất.</p>
+          <table>
+            <tbody>
+              <tr><td>Từ 5,0 điểm</td><td>+10</td></tr>
+              <tr><td>Từ 7,0 điểm</td><td>+20</td></tr>
+              <tr><td>Từ 8,0 điểm</td><td>+30</td></tr>
+              <tr><td>Từ 9,0 điểm</td><td>+45 đến 50</td></tr>
+              <tr><td>Không rời màn hình, không chụp màn hình</td><td>+5</td></tr>
+            </tbody>
+          </table>
+        </details>
 
         <!-- Danh sách Phần Thưởng -->
         <div class="bg-white rounded-2xl p-4 sm:p-6 border border-slate-200 shadow-sm space-y-4">
@@ -9041,9 +8820,9 @@ const App = {
             <div>
               <h4 class="text-base sm:text-lg font-extrabold text-slate-900 flex items-center gap-2">
                 <i class="fa-solid fa-gift text-rose-500"></i>
-                <span>Cửa Hàng Phần Thưởng (${catalog.length})</span>
+                <span>Phần thưởng</span>${this.demHtml(catalog.length)}
               </h4>
-              <p class="text-xs text-slate-500">Chọn phần thưởng khi đủ điểm tích lũy — Giáo viên sẽ xác nhận và trao thưởng trên lớp</p>
+              <p class="text-xs text-slate-500">Đủ điểm thì bấm đổi, thầy cô trao quà trên lớp.</p>
             </div>
           </div>
 
@@ -9078,7 +8857,7 @@ const App = {
                       class="ui-btn w-full ${canRedeem ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm' : 'bg-slate-200 text-slate-500 cursor-not-allowed'}"
                     >
                       <i class="fa-solid ${canRedeem ? 'fa-gift' : 'fa-lock'} shrink-0"></i>
-                      <span>${canRedeem ? `Đổi Thưởng Ngay (-${rw.cost} điểm)` : `Cần thêm ${rw.cost - stats.availablePoints} điểm`}</span>
+                      <span>${canRedeem ? `Đổi lấy ${rw.cost} điểm` : `Cần thêm ${rw.cost - stats.availablePoints} điểm`}</span>
                     </button>
                   </div>
                 </div>
@@ -9091,11 +8870,11 @@ const App = {
         <div class="bg-white rounded-2xl p-4 sm:p-6 border border-slate-200 shadow-sm space-y-3">
           <h4 class="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-2">
             <i class="fa-solid fa-clock-rotate-left text-indigo-600"></i>
-            <span>Lịch Sử Đổi Phần Thưởng Của Bạn (${stats.redemptions.length})</span>
+            <span>Quà đã đổi</span>${this.demHtml(stats.redemptions.length)}
           </h4>
           ${stats.redemptions.length === 0 ? `
             <div class="p-6 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
-              Bạn chưa đổi phần thưởng nào. Hãy hoàn thành các đề thi thật tốt để nhận phần thưởng đầu tiên!
+              Chưa đổi phần thưởng nào.
             </div>
           ` : `
             <div class="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
@@ -9121,6 +8900,205 @@ const App = {
   },
 
   // --- VIEW: TRANG HỌC SINH (STUDENT PORTAL) ---
+  // ==========================================================================
+  // KHUNG TRANG DÙNG CHUNG: nội dung giáo viên tự sửa, menu thả, thanh mục, đầu mục
+  // ==========================================================================
+  NOI_DUNG_CACHE_KEY: 'ltac_noi_dung_web_v1',
+
+  // Nội dung trang web do giáo viên sửa trong mục "Nội dung web". Chưa đăng nhập thì dùng bản máy chủ công khai, không có thì dùng bản đã lưu trên máy
+  noiDungWeb() {
+    const s = this.state.settings || {};
+    let tho = s.noiDungWeb && typeof s.noiDungWeb === 'object' ? s.noiDungWeb : null;
+    if (tho) {
+      if (tho !== this._noiDungTho) this.luuBanSaoNoiDung(tho);
+    } else if (!this.state.currentUser || this.state.currentUser.role !== 'admin') {
+      if (this._noiDungBanSao === undefined) this._noiDungBanSao = this.docBanSaoNoiDung();
+      tho = this._noiDungBanSao;
+    }
+    if (this._noiDungTho === undefined || tho !== this._noiDungTho) {
+      this._noiDungTho = tho;
+      NoiDung.dat(tho);
+    }
+    return NoiDung.lay();
+  },
+
+  docBanSaoNoiDung() {
+    try {
+      const o = JSON.parse(localStorage.getItem(this.NOI_DUNG_CACHE_KEY) || 'null');
+      return o && typeof o === 'object' ? o : null;
+    } catch (_) {
+      return null;
+    }
+  },
+
+  luuBanSaoNoiDung(nd) {
+    this._noiDungBanSao = nd;
+    try { localStorage.setItem(this.NOI_DUNG_CACHE_KEY, JSON.stringify(nd)); } catch (_) {}
+  },
+
+  // Lưu một phần cài đặt nội dung (noiDungWeb hoặc suaLuyenTap) rồi gửi lên máy chủ ngay
+  async luuNoiDungCaiDat(khoa, giaTri) {
+    if (!this.isAdminOwner()) return { ok: false, error: 'Chỉ giáo viên mới lưu được phần này.' };
+    if (!this.state.settings) this.state.settings = {};
+    this.state.settings[khoa] = giaTri;
+    if (khoa === 'noiDungWeb') this.noiDungWeb();
+    if (khoa === 'suaLuyenTap' && typeof SuaCau !== 'undefined') SuaCau.dat(giaTri);
+    this.saveData({ markAdminDirty: true });
+    if (!this.isServerSyncEnabled()) return { ok: true };
+    let ok = false;
+    try { ok = await this.pushAdminStateToCloud({ manual: false }); } catch (_) { ok = false; }
+    if (ok === false) return { ok: false, error: 'Đã lưu trên máy này nhưng chưa gửi được lên máy chủ. Kiểm tra mạng rồi bấm Lưu lại.' };
+    return { ok: true };
+  },
+
+  async hoiXacNhan(chu, tuyChon = {}) {
+    return Boolean(await this.confirmDialog(chu, null, tuyChon));
+  },
+
+  // Menu thả. muc: { icon, chu, phu, lam (lệnh onclick), href, id, nguyHiem } hoặc '-' để kẻ ngang
+  menuThaHtml({ nut, lop = 'ui-btn ui-btn-secondary', muc = [], dau = '', huong = '', ten = '' }) {
+    const dong = muc.filter(Boolean).map(m => {
+      if (m === '-') return '<div class="menu-ke"></div>';
+      const ruot = `<i class="${m.icon.includes(' ') ? m.icon : 'fa-solid ' + m.icon}"></i><span>${m.chu}${m.phu ? `<small>${m.phu}</small>` : ''}</span>`;
+      const chung = `class="menu-muc${m.nguyHiem ? ' nguy-hiem' : ''}${m.chon ? ' dang-chon' : ''}"${m.id ? ` id="${m.id}"` : ''}`;
+      return m.href
+        ? `<a ${chung} href="${this.escapeHtmlAttr(m.href)}" target="_blank" rel="noopener noreferrer">${ruot}</a>`
+        : `<button type="button" ${chung} onclick="this.closest('details').open = false; ${m.lam}">${ruot}</button>`;
+    }).join('');
+    return `
+      <details class="menu-tha">
+        <summary class="${lop}"${ten ? ` title="${ten}" aria-label="${ten}"` : ''}>${nut}</summary>
+        <div class="menu-bang ${huong}">${dau}${dong}</div>
+      </details>`;
+  },
+
+  dongMenuTha(tru = null) {
+    if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return;
+    document.querySelectorAll('details.menu-tha[open]').forEach(d => { if (d !== tru) d.open = false; });
+  },
+
+  demHtml(so, gap = false) {
+    return so === null || so === undefined || so === '' ? '' : `<span class="tab-dem${gap ? ' gap' : ''}">${so}</span>`;
+  },
+
+  // Thanh mục trên máy tính (nằm trong header) và thanh dưới trên điện thoại. ds: [{ key, id, icon, ten, tenNgan, dem, gap }]
+  thanhMucHtml(ds, dangChon, ham) {
+    return `
+      <nav class="thanh-muc" aria-label="Các mục">
+        ${ds.map(m => `
+          <button type="button" id="${m.id}" onclick="${ham}('${this.jsId(m.key)}')" class="muc-nut${m.key === dangChon ? ' dang-chon' : ''}"${m.key === dangChon ? ' aria-current="page"' : ''}>
+            <i class="fa-solid ${m.icon}"></i><span>${m.ten}</span>${this.demHtml(m.dem, m.gap)}
+          </button>`).join('')}
+      </nav>`;
+  },
+
+  thanhDuoiHtml(ds, dangChon, ham) {
+    const nhieu = ds.length > 5;
+    const chinh = nhieu ? ds.slice(0, 4) : ds;
+    const them = nhieu ? ds.slice(4) : [];
+    const chonOThem = them.some(m => m.key === dangChon);
+    const nhan = (m) => `<i class="fa-solid ${m.icon}"></i><span>${m.tenNgan || m.ten}</span>${m.gap ? this.demHtml(m.dem, true) : ''}`;
+    return `
+      <nav class="thanh-duoi" aria-label="Các mục">
+        ${chinh.map(m => `<button type="button" onclick="${ham}('${this.jsId(m.key)}')" class="duoi-nut${m.key === dangChon ? ' dang-chon' : ''}">${nhan(m)}</button>`).join('')}
+        ${nhieu ? this.menuThaHtml({
+          nut: `<i class="fa-solid fa-ellipsis"></i><span>Thêm</span>${them.some(m => m.gap) ? '<span class="cham-do"></span>' : ''}`,
+          lop: `duoi-nut${chonOThem ? ' dang-chon' : ''}`,
+          huong: 'len',
+          muc: them.map(m => ({ icon: m.icon, chu: `${m.ten} ${this.demHtml(m.dem, m.gap)}`, lam: `${ham}('${this.jsId(m.key)}')`, chon: m.key === dangChon }))
+        }) : ''}
+      </nav>`;
+  },
+
+  dauMucHtml({ icon, ten, dem = null, moTa = '', phai = '' }) {
+    return `
+      <div class="dau-muc">
+        <div class="min-w-0">
+          <h3 class="dau-muc-ten"><i class="fa-solid ${icon}"></i><span>${ten}</span>${this.demHtml(dem)}</h3>
+          ${moTa ? `<p class="dau-muc-mota">${moTa}</p>` : ''}
+        </div>
+        ${phai ? `<div class="dau-muc-phai">${phai}</div>` : ''}
+      </div>`;
+  },
+
+  nutDatLaiHtml(lam, hien = true) {
+    return hien ? `<button type="button" onclick="${lam}" class="ui-btn ui-btn-ghost shrink-0"><i class="fa-solid fa-rotate-left"></i><span>Bỏ lọc</span></button>` : '';
+  },
+
+  chanTrangHtml() {
+    const nd = this.noiDungWeb();
+    const lk = (nd.menu || []).filter(m => m.hien !== false && m.url);
+    const lh = nd.lienHe || {};
+    const sdt = String(lh.sdt || '').trim();
+    const zalo = String(lh.zalo || '').trim();
+    return `
+      <footer class="chan-trang">
+        <div class="font-semibold">${NoiDung.esc(nd.thuongHieu.chanTrang || nd.thuongHieu.tenLop)}</div>
+        <div class="chan-trang-lk">
+          ${lk.map(m => `<a href="${NoiDung.url(m.url)}" target="_blank" rel="noopener noreferrer">${NoiDung.esc(m.ten)}</a>`).join('')}
+          ${zalo ? `<a href="${NoiDung.url(zalo)}" target="_blank" rel="noopener noreferrer">Zalo${sdt ? ' ' + NoiDung.esc(sdt) : ''}</a>` : ''}
+        </div>
+      </footer>`;
+  },
+
+  nutLenDauHtml() {
+    return `<button type="button" onclick="App.scrollToTop()" class="scroll-top-fab rounded-full bg-indigo-600 hover:bg-indigo-700 text-white shadow-xl flex items-center justify-center active:scale-95 cursor-pointer border-2 border-white" title="Lên đầu trang" aria-label="Lên đầu trang"><i class="fa-solid fa-arrow-up text-base"></i></button>`;
+  },
+
+  // Các mục học sinh nhìn thấy: tên, thứ tự, ẩn hiện do giáo viên đặt; trang riêng của giáo viên xếp sau cùng
+  danhSachMucHocSinh(so = {}) {
+    const nd = this.noiDungWeb();
+    const GOC = {
+      exams: { id: 'studentTabExamsBtn', icon: 'fa-file-pen', dem: so.deThi },
+      homeworks: { id: 'studentTabHomeworksBtn', icon: 'fa-layer-group', dem: so.chuaNop > 0 ? so.chuaNop : so.phieu, gap: so.chuaNop > 0 },
+      readings: { id: 'studentTabReadingsBtn', icon: 'fa-book-bookmark', dem: so.taiLieu },
+      chibank: { id: 'studentTabChibankBtn', icon: 'fa-dumbbell', dem: null },
+      grades: { id: 'studentTabGradesBtn', icon: 'fa-chart-simple', dem: so.daNop },
+      rewards: { id: 'studentTabRewardsBtn', icon: 'fa-gift', dem: so.diem }
+    };
+    const ds = (nd.muc || []).filter(m => GOC[m.key] && m.hien !== false).map(m => ({
+      key: m.key, ten: NoiDung.esc(m.ten), tenNgan: NoiDung.esc(m.tenNgan || m.ten), moTa: NoiDung.esc(m.moTa || ''), ...GOC[m.key]
+    }));
+    const khoi = so.khoi ? Number(so.khoi) : 0;
+    this.trangRiengHocSinh(khoi).forEach((t, i) => ds.push({
+      key: `trang:${t.id}`, id: `studentTabTrang${i}Btn`, icon: this.iconAnToan(t.icon, 'fa-file-lines'), ten: NoiDung.esc(t.ten), tenNgan: NoiDung.esc(t.ten), moTa: '', dem: null
+    }));
+    return ds;
+  },
+
+  iconAnToan(ten, macDinh) {
+    const s = String(ten || '').trim();
+    return /^fa-[a-z0-9-]+$/.test(s) ? s : macDinh;
+  },
+
+  hopKhoi(o, khoi) {
+    const ds = Array.isArray(o.khoi) ? o.khoi.map(Number).filter(Boolean) : [];
+    return !khoi || ds.length === 0 || ds.includes(khoi);
+  },
+
+  trangRiengHocSinh(khoi) {
+    return (this.noiDungWeb().trang || []).filter(t => t.hien !== false && this.hopKhoi(t, khoi));
+  },
+
+  mucDauHocSinh() {
+    const u = this.state.currentUser;
+    const ds = this.danhSachMucHocSinh({ khoi: u && u.role === 'student' && !(u._previewAllGrades) ? this.getStudentGrade(u) : 0 });
+    return ds.length ? ds[0].key : 'exams';
+  },
+
+  // Bảng kết quả trên máy tính, thẻ gọn trên điện thoại
+  theKetQuaHtml({ ten, ngay, diem, nhan = '', lam, nutChu }) {
+    return `
+      <div class="the-kq">
+        <div class="min-w-0 flex-1">
+          <div class="the-kq-ten">${ten}</div>
+          <div class="the-kq-phu">${ngay}${nhan ? ` · ${nhan}` : ''}</div>
+        </div>
+        <div class="the-kq-diem">${diem}</div>
+        <button type="button" onclick="${lam}" class="ui-btn ui-btn-secondary shrink-0">${nutChu}</button>
+      </div>`;
+  },
+
   renderStudentPortal(container) {
     const u = this.state.currentUser;
     const allowedExams = this.state.exams.filter(e => this.isStudentAllowedExam(e, u));
@@ -9133,443 +9111,163 @@ const App = {
     const assignedBtvn = allowedHomeworks.filter(h => h.itemKind === 'homework');
     const pendingBtvn = assignedBtvn.filter(h => !this.getStudentLatestHwSubmission(h.id, u.studentId));
     const rewardStats = this.getStudentRewardStats(u.studentId);
+    const nd = this.noiDungWeb();
+    const khoi = u._previewAllGrades ? 0 : this.getStudentGrade(u);
+    const dsMuc = this.danhSachMucHocSinh({
+      deThi: allowedExams.length, phieu: allowedHomeworks.length, chuaNop: pendingBtvn.length,
+      taiLieu: allowedReadings.length, daNop: mySubmissions.length, diem: rewardStats.availablePoints, khoi
+    });
+    // Mục do trang tự mở thì đổi theo thứ tự thầy cô vừa đặt; mục học sinh đã bấm thì giữ nguyên
+    if (dsMuc.length && (this.state.studentMainTab === this._mucTuMo || !dsMuc.some(m => m.key === this.state.studentMainTab))) {
+      this.state.studentMainTab = this._mucTuMo = dsMuc[0].key;
+    }
     if (!this.state.studentMainTab) this.state.studentMainTab = 'exams';
-    const thMeta = this.getThemeMeta();
-    const swatchHex = (this._lastAccentMeta && this._lastAccentMeta.primaryHex) || this.state.accentHex || '#650f12';
+    const tab = this.state.studentMainTab;
+    const mucDangMo = dsMuc.find(m => m.key === tab) || { ten: '', moTa: '' };
+    const laMucDau = !dsMuc.length || dsMuc[0].key === tab;
+    const coMuc = (k) => dsMuc.some(m => m.key === k);
+    const dangXemThu = this.isTeacherPreviewingAsStudent();
+    const trangMo = tab.startsWith('trang:') ? this.trangRiengHocSinh(khoi).find(t => `trang:${t.id}` === tab) : null;
+    const thongBao = NoiDung.thongBao({ vaiTro: 'hocsinh', khoi, lop: u.className || '' });
+    const lienKet = laMucDau ? (nd.lienKet || []).filter(l => l.hien !== false && l.url && this.hopKhoi(l, khoi)) : [];
+    const locDe = (this.state.studentExamGradeFilter && this.state.studentExamGradeFilter !== 'ALL') || (this.state.studentExamCategoryFilter && this.state.studentExamCategoryFilter !== 'ALL') || this.state.studentExamSearchQuery;
+    const locPhieu = (this.state.studentHwKindFilter && this.state.studentHwKindFilter !== 'ALL') || (this.state.studentHwGradeFilter && !['ALL', String(khoi)].includes(String(this.state.studentHwGradeFilter))) || this.state.studentHwSearchQuery;
+    const tenHs = this.escapeHtmlAttr(u.fullName);
+    const lopHs = `Khối ${this.getStudentGrade(u)}${u.className ? ` · Lớp ${this.escapeHtmlAttr(u.className)}` : ''}`;
 
     container.innerHTML = `
-      <div class="min-h-screen bg-slate-50 flex flex-col">
-        <!-- Header Đồng Bộ Nhận Diện Lớp Toán Anh Chí -->
+      <div class="min-h-screen bg-slate-50 flex flex-col co-thanh-duoi">
         <header class="ltac-topbar sticky top-0 z-30">
-          <div class="w-full max-w-[97%] mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2">
-            <div class="ltac-brand cursor-pointer min-w-0 sm:shrink-0" onclick="App.goHome()" title="Về trang chủ Cổng Học Sinh">
+          <div class="w-full max-w-[1400px] mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2">
+            <div class="ltac-brand cursor-pointer min-w-0" onclick="App.goHome()" title="Về trang đầu">
               <span class="ltac-brand-badge"><img src="icons/logo-ch1math.png" alt="Ch1 Math"></span>
               <div class="min-w-0">
-                <span class="ltac-brand-title text-sm sm:text-lg truncate">Lớp Toán Anh Chí</span>
-                <span class="ltac-brand-sub truncate">Cổng Học Sinh · Toán 6 – 12</span>
+                <span class="ltac-brand-title text-sm sm:text-lg truncate">${NoiDung.esc(nd.thuongHieu.tenLop)}</span>
+                <span class="ltac-brand-sub truncate">${NoiDung.esc(nd.thuongHieu.phuDe)}</span>
               </div>
             </div>
-
             <div class="flex items-center gap-1.5 shrink-0">
-              <!-- Nút Giới thiệu Website Thầy Huỳnh Thanh Chí -->
-              <button type="button" id="studentTeacherIntroBtn" onclick="App.showTeacherIntroModal()" class="ui-btn bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 shadow-2xs shrink-0" title="Giới thiệu Thầy Huỳnh Thanh Chí & Website Lớp Toán Anh Chí">
-                <i class="fa-solid fa-address-card text-indigo-600 shrink-0"></i>
-                <span class="hidden sm:inline">Thầy Chí</span>
+              <button type="button" id="studentSyncBtn" onclick="App.syncFromCloud({ manual: true })" class="ui-btn-icon ui-btn-secondary" title="Tải đề và bài tập mới nhất" aria-label="Tải đề và bài tập mới nhất">
+                <i class="fa-solid fa-arrows-rotate ${this.state.cloudSyncStatus === 'syncing' ? 'fa-spin' : ''}"></i>
               </button>
-
-              <!-- Nút Tải đề thi & tài liệu mới nhất -->
-              <button type="button" id="studentSyncBtn" onclick="App.syncFromCloud({ manual: true })" class="ui-btn-icon sm:w-auto sm:px-3 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold border border-emerald-200 shadow-2xs sm:gap-1.5" title="Tải đề thi & tài liệu mới nhất từ Giáo viên">
-                <i class="fa-solid fa-arrows-rotate ${this.state.cloudSyncStatus === 'syncing' ? 'fa-spin' : ''} text-emerald-600"></i>
-                <span class="hidden sm:inline">Tải đề mới</span>
-              </button>
-
-              <!-- Nút Xem trước & Chọn Bố cục Đề PDF + Ô điền đáp án -->
-              <button type="button" id="studentLayoutBtn" onclick="App.showExamLayoutModal()" class="hidden md:inline-flex ui-btn bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold border border-indigo-200 shadow-2xs" title="Xem trước & chọn cách hiển thị Đề PDF và Ô điền đáp án (${this.getExamLayoutMeta().shortLabel})">
-                <i class="fa-solid ${this.getExamLayoutMeta().icon} text-indigo-600"></i>
-                <span class="hidden 2xl:inline">Bố cục: ${this.getExamLayoutMeta().shortLabel}</span>
-                <span class="hidden md:inline 2xl:hidden">Bố cục thi</span>
-              </button>
-
-              <!-- Nút Quét QR / Tạo App Điện thoại -->
-              <button type="button" id="studentIosAppBtn" onclick="App.showIosAppModal()" class="hidden sm:inline-flex ui-btn-icon xl:w-auto xl:px-3 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs xl:gap-1.5" title="Quét QR & Hướng dẫn tạo App trên điện thoại Android & iOS">
-                <i class="fa-solid fa-qrcode"></i>
-                <span class="hidden xl:inline">App / QR</span>
-              </button>
-
-              <!-- Nút Chuyển Nhanh Sáng/Tối & Bảng Màu -->
-              <button type="button" id="studentQuickThemeBtn" onclick="App.cycleTheme()" class="hidden sm:inline-flex ui-btn-icon bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 shadow-2xs" title="Chuyển nhanh chế độ: Giấy vở / Dịu mắt / Tối">
-                <i class="fa-solid ${thMeta.icon} text-indigo-600"></i>
-              </button>
-              <button type="button" id="studentThemeBtn" onclick="App.showThemeModal()" class="hidden sm:inline-flex ui-btn-icon bg-white hover:bg-indigo-50 text-slate-700 text-xs font-bold border border-slate-200 shadow-2xs" title="Tùy chỉnh Giấy vở/Tối, Bộ màu & Độ tương phản">
-                <span data-appearance-swatch-dot class="w-3.5 h-3.5 rounded-full border border-black/15 shrink-0" style="background:${swatchHex};"></span>
-              </button>
-
-              <!-- Nút Hồ Sơ Cá Nhân / Đổi Mật Khẩu -->
-              <button type="button" onclick="App.showStudentSelfEditModal()" class="hidden sm:inline-flex ui-btn-icon 2xl:w-auto 2xl:px-3 bg-white hover:bg-indigo-50 text-indigo-700 text-xs font-bold border border-slate-200 shadow-2xs 2xl:gap-1.5" title="Hồ sơ cá nhân & Đổi mật khẩu">
-                <i class="fa-solid fa-user-pen text-indigo-600"></i>
-                <span class="hidden 2xl:inline">Hồ sơ</span>
-              </button>
-
-              <div class="h-6 w-px bg-slate-200 hidden lg:block"></div>
-
-              <div class="text-right hidden lg:block">
-                <div class="text-sm font-bold text-slate-800 font-serif">${this.escapeHtmlAttr(u.fullName)}${u.nickname ? ` <span class="text-xs font-sans font-semibold text-amber-700">(${this.escapeHtmlAttr(u.nickname)})</span>` : ''}</div>
-                <div class="text-xs text-slate-500">Mã HS: <span class="font-mono font-semibold text-indigo-600">${this.escapeHtmlAttr(u.studentId)}</span> • Khối ${this.getStudentGrade(u)} • Lớp ${this.escapeHtmlAttr(u.className || '12')}</div>
-              </div>
-              ${this.isTeacherPreviewingAsStudent() ? `
-                <button type="button" id="studentHeaderBackToAdminBtn" onclick="App.toggleAdminStudentViewMode(false)" class="ui-btn px-2.5 sm:px-3.5 bg-[#650f12] hover:bg-[#3d0709] text-[#ffe27d] border border-[#ffe27d]/60 shadow-xs text-xs font-extrabold" title="Quay lại Trang Giáo Viên (Admin) ngay lập tức">
-                  <i class="fa-solid fa-user-shield"></i>
-                  <span>Về Trang GV</span>
-                </button>
-              ` : ''}
-              <button type="button" onclick="App.logout()" class="ui-btn px-2.5 sm:px-3 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 shadow-2xs text-xs font-bold" title="Đăng xuất khỏi hệ thống">
-                <i class="fa-solid fa-right-from-bracket"></i>
-                <span class="hidden sm:inline">Đăng xuất</span>
-              </button>
+              ${this.menuThaHtml({
+                ten: 'Tài khoản và cài đặt',
+                nut: `<i class="fa-solid fa-circle-user text-base"></i><span class="hidden sm:inline max-w-[170px] truncate">${tenHs}</span><i class="fa-solid fa-chevron-down text-[10px] opacity-70"></i>`,
+                dau: `<div class="menu-dau"><strong>${tenHs}${u.nickname ? ` (${this.escapeHtmlAttr(u.nickname)})` : ''}</strong><span>Mã ${this.escapeHtmlAttr(u.studentId)} · ${lopHs}</span></div>`,
+                muc: [
+                  { icon: 'fa-user-pen', chu: 'Hồ sơ và mật khẩu', lam: 'App.showStudentSelfEditModal()' },
+                  { icon: 'fa-palette', chu: 'Màu sắc, sáng tối', id: 'studentThemeBtn', lam: 'App.showThemeModal()' },
+                  { icon: 'fa-table-columns', chu: 'Cách bày đề khi thi', id: 'studentLayoutBtn', lam: 'App.showExamLayoutModal()' },
+                  { icon: 'fa-mobile-screen-button', chu: 'Cài lên điện thoại', id: 'studentIosAppBtn', lam: 'App.showIosAppModal()' },
+                  '-',
+                  { icon: 'fa-address-card', chu: `Giới thiệu ${NoiDung.esc(nd.thuongHieu.tenThay)}`, id: 'studentTeacherIntroBtn', lam: 'App.showTeacherIntroModal()' },
+                  nd.lienHe.website ? { icon: 'fa-globe', chu: 'Trang web của lớp', href: nd.lienHe.website } : null,
+                  '-',
+                  dangXemThu
+                    ? { icon: 'fa-user-shield', chu: 'Về trang giáo viên', id: 'studentHeaderBackToAdminBtn', lam: 'App.toggleAdminStudentViewMode(false)' }
+                    : { icon: 'fa-right-from-bracket', chu: 'Đăng xuất', lam: 'App.logout()', nguyHiem: true }
+                ]
+              })}
             </div>
           </div>
+          ${this.thanhMucHtml(dsMuc, tab, 'App.setStudentMainTab')}
         </header>
 
-        <!-- Main Body -->
-        <main class="w-full max-w-[97%] mx-auto px-3.5 sm:px-6 pt-5 sm:pt-8 pb-20 sm:pb-12 flex-1 space-y-5 sm:space-y-6">
+        <main class="w-full max-w-[1400px] mx-auto px-3 sm:px-6 pt-4 sm:pt-5 pb-8 flex-1 space-y-4">
           ${this.renderTeacherPreviewBannerHtml()}
-          <!-- Student Banner Đồng Bộ Phong Cách Đỏ Đô & Ánh Vàng Trang Giới Thiệu -->
-          <div class="ltac-crimson-banner rounded-2xl sm:rounded-[22px] p-4 sm:p-6 text-white relative overflow-hidden">
-            <div class="relative z-10 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-              <div>
-                <div class="inline-flex items-center space-x-2 bg-white/15 backdrop-blur-md px-3 py-1 rounded-full text-xs font-semibold text-[#ffe27d] border border-white/15 mb-2.5">
-                  <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                  <span>Lớp Toán Anh Chí · Tài khoản đang hoạt động</span>
-                </div>
-                <h2 class="text-xl sm:text-3xl font-extrabold font-serif tracking-tight text-white">Xin chào, ${this.escapeHtmlAttr(u.fullName)}${u.nickname ? ` (${this.escapeHtmlAttr(u.nickname)})` : ''}!</h2>
-                <p class="text-[#f7ebe0]/90 text-xs sm:text-sm mt-1">
-                  Mã học sinh: <strong class="font-mono tracking-wider text-[#ffe27d]">${this.escapeHtmlAttr(u.studentId)}</strong>${u.nickname ? ` • Biệt danh: <strong>${this.escapeHtmlAttr(u.nickname)}</strong>` : ''} • Khối: <strong>Khối ${this.getStudentGrade(u)}</strong> • Lớp: <strong>${this.escapeHtmlAttr(u.className || '12')}</strong>
-                  ${u.phone ? ` • SĐT: <strong>${this.escapeHtmlAttr(u.phone)}</strong>` : ''}
-                </p>
-                <div class="mt-3.5 grid grid-cols-1 xs:grid-cols-2 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2">
-                  <button type="button" onclick="App.showStudentSelfEditModal()" class="xs:col-span-2 sm:col-span-1 ui-btn bg-white/15 hover:bg-white/25 text-white backdrop-blur-md border border-white/25 shadow-xs">
-                    <i class="fa-solid fa-user-pen shrink-0"></i><span>Hồ sơ cá nhân &amp; Đổi mật khẩu</span>
-                  </button>
-                  <button type="button" id="studentBannerAndroidBtn" onclick="App.showIosAppModal(false, 'android')" class="ui-btn bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold shadow-sm border border-emerald-400/30">
-                    <i class="fa-brands fa-android text-sm shrink-0"></i><span>Cài App Android</span>
-                  </button>
-                  <button type="button" id="studentBannerIosBtn" onclick="App.showIosAppModal(false, 'ios')" class="ui-btn bg-[#fbf7ef] text-[#650f12] hover:bg-white font-extrabold shadow-sm">
-                    <i class="fa-brands fa-apple text-sm shrink-0"></i><span>Cài App iOS</span>
-                  </button>
-                  <button type="button" onclick="App.logout()" class="xs:col-span-2 sm:col-span-1 ui-btn bg-white/10 hover:bg-rose-600 text-[#ffd9d2] hover:text-white border border-white/20 font-bold shadow-sm">
-                    <i class="fa-solid fa-right-from-bracket shrink-0"></i><span>Đăng xuất</span>
-                  </button>
-                </div>
-              </div>
-              <div class="grid grid-cols-2 sm:flex gap-2 sm:gap-3">
-                <div class="bg-black/20 backdrop-blur-md rounded-2xl p-2.5 sm:p-3.5 text-center sm:min-w-[88px] border border-white/12">
-                  <div class="text-[11px] sm:text-xs text-[#f7ebe0]/85 truncate">Đề mở</div>
-                  <div class="text-xl sm:text-2xl font-extrabold font-serif text-[#ffe27d]">${allowedExams.length}</div>
-                </div>
-                <button type="button" onclick="App.state.studentHwKindFilter='homework'; App.setStudentMainTab('homeworks');" class="bg-black/20 hover:bg-white/15 backdrop-blur-md rounded-2xl p-2.5 sm:p-3.5 text-center sm:min-w-[96px] transition cursor-pointer border ${pendingBtvn.length > 0 ? 'border-[#ffe27d]/70' : 'border-white/12'}" title="Xem bài tập về nhà theo nhóm lớp">
-                  <div class="text-[11px] sm:text-xs text-[#f7ebe0]/90 truncate">BTVN cần làm</div>
-                  <div class="text-xl sm:text-2xl font-extrabold font-serif ${pendingBtvn.length > 0 ? 'text-[#ffe27d]' : 'text-white'}">${pendingBtvn.length}<span class="text-xs font-sans font-normal opacity-80">/${assignedBtvn.length}</span></div>
-                </button>
-                <div class="bg-black/20 backdrop-blur-md rounded-2xl p-2.5 sm:p-3.5 text-center sm:min-w-[88px] border border-white/12">
-                  <div class="text-[11px] sm:text-xs text-[#f7ebe0]/85 truncate">Đã nộp</div>
-                  <div class="text-xl sm:text-2xl font-extrabold font-serif text-[#ffe27d]">${mySubmissions.length}</div>
-                </div>
-                <button type="button" onclick="App.setStudentMainTab('rewards')" class="bg-[#ffe27d]/15 hover:bg-[#ffe27d]/25 border border-[#ffe27d]/45 backdrop-blur-md rounded-2xl p-2.5 sm:p-3.5 text-center sm:min-w-[98px] transition cursor-pointer" title="Xem điểm tích lũy & đổi phần thưởng">
-                  <div class="text-[11px] sm:text-xs text-[#ffe27d] font-semibold truncate">Điểm thưởng</div>
-                  <div class="text-xl sm:text-2xl font-extrabold font-serif text-[#ffe27d] inline-flex items-center justify-center gap-1">
-                    <span>${rewardStats.availablePoints}</span>
-                    <i class="fa-solid fa-star text-xs text-[#ffe27d]"></i>
-                  </div>
-                </button>
-              </div>
+          ${NoiDung.thongBaoHtml(thongBao)}
+
+          ${laMucDau ? `
+          <div class="ltac-crimson-banner chao-hs">
+            <div class="min-w-0">
+              <h2 class="font-serif">Xin chào, ${tenHs}!</h2>
+              <p>${lopHs} · Mã <strong class="font-mono">${this.escapeHtmlAttr(u.studentId)}</strong></p>
             </div>
-          </div>
-
-          ${pendingBtvn.length > 0 ? `
-          <div class="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
-            <div class="flex items-center gap-3 min-w-0">
-              <div class="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-xs">
-                <i class="fa-solid fa-bell"></i>
-              </div>
-              <div class="min-w-0">
-                <div class="text-xs sm:text-sm font-extrabold text-amber-950">Nhóm lớp ${this.escapeHtmlAttr(u.className || ('Khối ' + this.getStudentGrade(u)))} đang có ${pendingBtvn.length} Bài Tập Về Nhà chưa nộp!</div>
-                <p class="text-[11px] sm:text-xs text-amber-800 truncate mt-0.5">Bài gần nhất: <strong>${pendingBtvn[0].title}</strong> ${pendingBtvn[0].dueAt ? `• ${this.getHomeworkDueStatus(pendingBtvn[0]).label}` : ''}</p>
-              </div>
+            <div class="chao-so">
+              ${coMuc('homeworks') ? `<button type="button" onclick="App.state.studentHwKindFilter='homework'; App.setStudentMainTab('homeworks');"><b>${pendingBtvn.length}</b><span>Bài tập chưa nộp</span></button>` : ''}
+              ${coMuc('grades') ? `<button type="button" onclick="App.setStudentMainTab('grades')"><b>${mySubmissions.length}</b><span>Lượt đã nộp</span></button>` : ''}
+              ${coMuc('rewards') ? `<button type="button" onclick="App.setStudentMainTab('rewards')"><b>${rewardStats.availablePoints}</b><span>Điểm thưởng</span></button>` : ''}
             </div>
-            <button type="button" onclick="App.state.studentHwKindFilter='homework'; App.setStudentMainTab('homeworks');" class="ui-btn bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-xs shrink-0">
-              <i class="fa-solid fa-pen-to-square"></i><span>Làm &amp; Nộp BTVN Ngay</span>
-            </button>
-          </div>
-          ` : ''}
+          </div>` : ''}
 
-          <!-- Thanh Điều Hướng Cổng Học Sinh -->
-          <div class="bg-white rounded-2xl p-2 sm:p-2.5 border border-slate-200 shadow-sm">
-            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-              <nav class="grid grid-cols-2 sm:flex sm:flex-wrap items-stretch sm:items-center gap-1.5 sm:gap-2 w-full">
-                <button
-                  type="button"
-                  id="studentTabExamsBtn"
-                  onclick="App.setStudentMainTab('exams')"
-                  class="ui-btn h-10 px-2 sm:px-3.5 min-w-0 ${this.state.studentMainTab === 'exams' ? 'bg-indigo-600 text-white shadow-md shadow-indigo-200 ring-2 ring-indigo-500/25' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'}"
-                >
-                  <i class="fa-solid fa-file-pen shrink-0"></i>
-                  <span class="sm:hidden">Đề Thi</span>
-                  <span class="hidden sm:inline">Đề Thi &amp; Kiểm Tra</span>
-                  <span class="px-1.5 sm:px-2 py-0.5 rounded-full text-[10px] font-mono shrink-0 ${this.state.studentMainTab === 'exams' ? 'bg-indigo-700 text-white' : 'bg-white text-slate-700 shadow-2xs'}">
-                    ${allowedExams.length}<span class="hidden sm:inline"> đề</span>
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  id="studentTabHomeworksBtn"
-                  onclick="App.setStudentMainTab('homeworks')"
-                  class="ui-btn min-h-[40px] px-1.5 xs:px-2 sm:px-3.5 min-w-0 ${this.state.studentMainTab === 'homeworks' ? 'bg-indigo-600 text-white shadow-md shadow-indigo-200 ring-2 ring-indigo-500/25' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'}"
-                >
-                  <i class="fa-solid fa-layer-group shrink-0"></i>
-                  <span class="xs:hidden">Chuyên Đề</span>
-                  <span class="hidden xs:inline sm:hidden">BTVN &amp; CĐ</span>
-                  <span class="hidden sm:inline">BTVN &amp; Chuyên Đề</span>
-                  <span class="px-1.5 sm:px-2 py-0.5 rounded-full text-[10px] font-mono shrink-0 ${pendingBtvn.length > 0 ? 'bg-rose-600 text-white font-extrabold' : (this.state.studentMainTab === 'homeworks' ? 'bg-indigo-700 text-white' : 'bg-white text-slate-700 shadow-2xs')}">
-                    ${pendingBtvn.length > 0 ? `${pendingBtvn.length} mới` : allowedHomeworks.length}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  id="studentTabReadingsBtn"
-                  onclick="App.setStudentMainTab('readings')"
-                  class="ui-btn min-h-[40px] px-1.5 xs:px-2 sm:px-3.5 min-w-0 ${this.state.studentMainTab === 'readings' ? 'bg-teal-700 text-white shadow-md shadow-teal-200 ring-2 ring-teal-500/25' : 'bg-teal-50 hover:bg-teal-100 text-teal-900 border border-teal-200'}"
-                  title="Tài liệu tự đọc, sổ tay công thức & bài giảng đọc thêm Thầy Chí gửi riêng"
-                >
-                  <i class="fa-solid fa-book-bookmark shrink-0"></i>
-                  <span class="sm:hidden">Tài Liệu</span>
-                  <span class="hidden sm:inline">Tài Liệu Tự Đọc</span>
-                  <span class="px-1.5 sm:px-2 py-0.5 rounded-full text-[10px] font-mono shrink-0 ${this.state.studentMainTab === 'readings' ? 'bg-teal-900 text-white' : 'bg-white text-teal-800 shadow-2xs'}">
-                    ${allowedReadings.length}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  id="studentTabChibankBtn"
-                  onclick="App.setStudentMainTab('chibank')"
-                  class="ui-btn min-h-[40px] px-1.5 xs:px-2 sm:px-3.5 min-w-0 ${this.state.studentMainTab === 'chibank' ? 'bg-[#0a5149] text-white shadow-md shadow-teal-200 ring-2 ring-teal-600/30' : 'bg-emerald-50 hover:bg-emerald-100 text-[#0a5149] border border-emerald-200'}"
-                  title="Luyện tập theo chương, bài, dạng và tự thi thử"
-                >
-                  <i class="fa-solid fa-dumbbell shrink-0"></i>
-                  <span>Luyện Tập</span>
-                </button>
-
-                <button
-                  type="button"
-                  id="studentTabGradesBtn"
-                  onclick="App.setStudentMainTab('grades')"
-                  class="ui-btn min-h-[40px] px-1.5 xs:px-2 sm:px-3.5 min-w-0 ${this.state.studentMainTab === 'grades' ? 'bg-indigo-600 text-white shadow-md shadow-indigo-200 ring-2 ring-indigo-500/25' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'}"
-                >
-                  <i class="fa-solid fa-chart-simple shrink-0"></i>
-                  <span class="sm:hidden">Kết Quả</span>
-                  <span class="hidden sm:inline">Kết Quả &amp; Xếp Hạng</span>
-                  <span class="px-1.5 sm:px-2 py-0.5 rounded-full text-[10px] font-mono shrink-0 ${this.state.studentMainTab === 'grades' ? 'bg-indigo-700 text-white' : 'bg-white text-slate-700 shadow-2xs'}">
-                    ${mySubmissions.length}<span class="hidden sm:inline"> lượt</span>
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  id="studentTabRewardsBtn"
-                  onclick="App.setStudentMainTab('rewards')"
-                  class="ui-btn min-h-[40px] px-1.5 xs:px-2 sm:px-3.5 min-w-0 ${this.state.studentMainTab === 'rewards' ? 'bg-amber-500 text-white shadow-md shadow-amber-200 ring-2 ring-amber-400/30' : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200'}"
-                >
-                  <i class="fa-solid fa-gift shrink-0"></i>
-                  <span class="sm:hidden">Đổi Quà</span>
-                  <span class="hidden sm:inline">Tích Điểm &amp; Đổi Thưởng</span>
-                  <span class="inline-flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded-full text-[10px] font-mono font-extrabold shrink-0 ${this.state.studentMainTab === 'rewards' ? 'bg-amber-700 text-white' : 'bg-white text-amber-800 shadow-2xs'}">
-                    <span>${rewardStats.availablePoints}</span>
-                    <i class="fa-solid fa-star text-[9px]"></i>
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  id="studentTabTeacherBtn"
-                  onclick="App.showTeacherIntroModal()"
-                  class="col-span-2 sm:col-span-1 ui-btn min-h-[40px] px-2 sm:px-3.5 min-w-0 bg-gradient-to-r from-red-50 to-amber-50 hover:from-red-100 hover:to-amber-100 text-[#650f12] border border-[#650f12]/20 font-bold"
-                  title="Giới thiệu Thầy Huỳnh Thanh Chí & Website Lớp Toán Anh Chí"
-                >
-                  <img src="icons/logo-mark.png" alt="Ch1 Math" class="w-4 h-4 object-contain shrink-0">
-                  <span class="sm:hidden">Về Thầy Chí &amp; Website Chính</span>
-                  <span class="hidden sm:inline">Về Thầy Chí &amp; Web</span>
-                </button>
-              </nav>
+          ${laMucDau && tab !== 'homeworks' && pendingBtvn.length > 0 && coMuc('homeworks') ? `
+          <div class="nhac-bai">
+            <i class="fa-solid fa-bell"></i>
+            <div class="min-w-0 flex-1">
+              <strong>${pendingBtvn.length} bài tập về nhà chưa nộp</strong>
+              <span class="truncate">${this.escapeHtmlAttr(pendingBtvn[0].title)}${pendingBtvn[0].dueAt ? ` · ${this.getHomeworkDueStatus(pendingBtvn[0]).label}` : ''}</span>
             </div>
+            <button type="button" onclick="App.state.studentHwKindFilter='homework'; App.setStudentMainTab('homeworks');" class="ui-btn ui-btn-primary shrink-0"><span>Làm bài</span></button>
+          </div>` : ''}
 
-            <div class="mt-2.5 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs">
-              <div class="flex items-center space-x-2 text-slate-600 font-medium">
-                <i class="fa-solid fa-circle-info text-indigo-500 text-xs"></i>
-                <span>
-                  ${this.state.studentMainTab === 'exams' ? 'Chọn đề thi theo Khối 6 – 12 và phân loại (GK1, CK1, GK2, CK2, Đề thi vào 10, Thi thử THPT QG) để vào làm bài trực tuyến.' : ''}
-                  ${this.state.studentMainTab === 'homeworks' ? 'Nhận Bài Tập Về Nhà theo nhóm lớp và làm các Phiếu Bài Tập Chuyên Đề theo lộ trình Chương / Bài học (Bảng Sheet & Cây Thư Mục).' : ''}
-                  ${this.state.studentMainTab === 'readings' ? 'Thư viện Tài Liệu Tự Đọc tách riêng: đọc online & tải về sổ tay công thức, tài liệu tham khảo và bài giảng đọc thêm Thầy Chí gửi.' : ''}
-                  ${this.state.studentMainTab === 'chibank' ? 'Chọn lớp, chương, bài hoặc dạng để luyện từng câu và biết đúng sai ngay, hoặc tự thi thử có tính giờ.' : ''}
-                  ${this.state.studentMainTab === 'grades' ? 'Tra cứu kết quả các lượt nộp bài, đối chiếu đáp án chi tiết và xem vị trí trên bảng xếp hạng lớp.' : ''}
-                  ${this.state.studentMainTab === 'rewards' ? 'Tích lũy điểm sao qua từng đề thi đạt kết quả tốt và đổi các phần thưởng khuyến khích từ Giáo viên.' : ''}
-                </span>
-              </div>
-              <div class="text-[11px] text-slate-400 hidden lg:block">
-                Hệ thống Khảo thí Toán 6 – 12
-              </div>
-            </div>
-          </div>
-
-          <!-- Card Nhận Diện Thương Hiệu Lớp Toán Anh Chí — Thầy Huỳnh Thanh Chí -->
-          <div class="bg-gradient-to-r from-[#fbf7ef] via-white to-[#f4ede0] rounded-2xl p-4 sm:p-5 border border-[#e6dbcd] shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4 text-slate-800">
-            <div class="flex items-start sm:items-center gap-3.5 min-w-0">
-              <div class="h-14 px-2.5 py-1.5 rounded-2xl bg-[#fffdf8] flex items-center justify-center shadow-sm shrink-0 border border-[#e6dbcd]">
-                <img src="icons/logo-ch1math.png" alt="Ch1 Math" class="h-full w-auto object-contain">
-              </div>
-              <div class="min-w-0">
-                <div class="flex items-center gap-2 flex-wrap">
-                  <h3 class="font-extrabold text-sm sm:text-base text-[#3d0709] font-serif">Lớp Toán Anh Chí — Thầy Huỳnh Thanh Chí</h3>
-                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#650f12]/10 text-[#650f12] border border-[#650f12]/20">Khối 6 – 12</span>
-                </div>
-                <p class="text-xs text-slate-600 mt-1">
-                  <em>"Học hiểu bản chất • Bứt phá điểm 9+ Toán"</em> — Xem lịch các ca lớp, bảng vàng 9+ và tài liệu chuyên đề trên website chính thức.
-                </p>
-              </div>
-            </div>
-            <div class="grid grid-cols-1 xs:grid-cols-2 md:flex items-stretch md:items-center gap-2 w-full md:w-auto shrink-0">
-              <button type="button" onclick="App.showTeacherIntroModal()" class="ui-btn bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 shadow-xs text-xs font-bold">
-                <i class="fa-solid fa-address-card text-indigo-600 shrink-0"></i><span>Xem Giới Thiệu</span>
-              </button>
-              <a href="https://thanhchi113.github.io/" target="_blank" rel="noopener noreferrer" class="ui-btn bg-[#650f12] hover:bg-[#3d0709] text-white shadow-xs text-xs font-bold">
-                <i class="fa-solid fa-globe shrink-0"></i><span>Mở Website Thầy Chí</span>
-                <i class="fa-solid fa-arrow-up-right-from-square text-[10px] opacity-75 shrink-0"></i>
-              </a>
-            </div>
-          </div>
-
-          <!-- Section Tabs Container -->
-          <div class="space-y-6">
-            ${this.state.studentMainTab === 'exams' ? `
-            <!-- 1. Đề Thi & Kiểm Tra -->
-            <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div class="p-5 sm:p-6 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-gradient-to-r from-slate-50 via-white to-indigo-50/30">
-                <div>
-                  <h3 class="text-lg font-bold text-slate-900 flex items-center">
-                    <i class="fa-solid fa-file-pen text-indigo-600 mr-2"></i>
-                    Đề Thi &amp; Kiểm Tra Đang Mở (${allowedExams.length})
-                  </h3>
-                  <p class="text-xs text-slate-500 mt-0.5">Phân chia theo Khối 6 – 12 &amp; Phân loại (GK1, CK1, GK2, CK2, Đề thi vào 10, Thi thử THPT QG)</p>
-                </div>
-                <button type="button" onclick="App.syncFromCloud({ manual: true })" class="ui-btn bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs shrink-0 self-start sm:self-auto">
-                  <i class="fa-solid fa-arrows-rotate ${this.state.cloudSyncStatus === 'syncing' ? 'fa-spin' : ''}"></i>
-                  <span>Tải đề mới nhất</span>
-                </button>
-              </div>
-
-              <!-- Thanh Phân Khối 6-12, Phân Loại Đề & Tìm Kiếm -->
-              <div class="p-5 sm:p-6 pt-4 pb-3 border-b border-slate-100 bg-slate-50/60 space-y-2.5">
+          <div class="space-y-4">
+            ${tab === 'exams' ? `
+            <section class="khung-muc bg-white rounded-2xl border border-slate-200 shadow-sm">
+              ${this.dauMucHtml({ icon: 'fa-file-pen', ten: mucDangMo.ten, dem: allowedExams.length, moTa: mucDangMo.moTa })}
+              ${allowedExams.length ? `
+              <div class="thanh-loc">
                 ${this.renderExamGradePillsHtml(allowedExams, this.state.studentExamGradeFilter, 'App.onStudentExamFilterInput')}
                 ${this.renderExamCategoryPillsHtml(allowedExams, this.state.studentExamGradeFilter, this.state.studentExamCategoryFilter, 'App.onStudentExamFilterInput')}
-
-                <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                  <div class="flex-1 relative">
-                    <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-2.5 text-slate-400 text-xs"></i>
-                    <input
-                      id="studentExamSearchInput"
-                      type="text"
-                      oninput="App.onStudentExamFilterInput('query', this.value)"
-                      placeholder="Tìm theo tên đề thi, phân loại (GK1, CK1, GK2, CK2, Vào 10, THPT QG), đợt thi, tên file PDF..."
-                      value="${this.state.studentExamSearchQuery || ''}"
-                      class="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium focus:border-indigo-500 outline-none transition"
-                    />
+                <div class="flex items-center gap-2">
+                  <div class="o-tim">
+                    <i class="fa-solid fa-magnifying-glass"></i>
+                    <input id="studentExamSearchInput" type="text" oninput="App.onStudentExamFilterInput('query', this.value)" placeholder="Tìm đề theo tên" aria-label="Tìm đề theo tên" value="${this.escapeHtmlAttr(this.state.studentExamSearchQuery || '')}" />
                   </div>
-                  <button onclick="App.resetStudentExamFilter()" class="px-3.5 py-2 bg-slate-200/80 hover:bg-slate-300 text-slate-700 rounded-xl text-xs font-bold transition inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0">
-                    <i class="fa-solid fa-rotate-left"></i><span>Đặt lại</span>
-                  </button>
+                  ${this.nutDatLaiHtml('App.resetStudentExamFilter()', Boolean(locDe))}
                 </div>
-              </div>
-
-              <div id="studentExamListContainer" class="p-5 sm:p-6">
+              </div>` : ''}
+              <div id="studentExamListContainer" class="p-4 sm:p-5">
                 ${this.renderStudentExamGridHtml(allowedExams, myExamSubmissions)}
               </div>
             </section>
             ` : ''}
 
-            ${this.state.studentMainTab === 'homeworks' ? `
-            <!-- 2. Bài Tập Về Nhà & Chuyên Đề Lộ Trình -->
-            <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div class="p-5 sm:p-6 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-gradient-to-r from-slate-50 via-white to-indigo-50/30">
-                <div>
-                  <h3 class="text-lg font-bold text-slate-900 flex items-center flex-wrap gap-2">
-                    <span><i class="fa-solid fa-layer-group text-indigo-600 mr-2"></i>Bài Tập Về Nhà &amp; Chuyên Đề (${allowedHomeworks.length})</span>
-                    <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">Lớp ${this.escapeHtmlAttr(u.className || ('Khối ' + this.getStudentGrade(u)))}</span>
-                  </h3>
-                  <p class="text-xs text-slate-500 mt-0.5">Bài tập về nhà giao riêng cho lớp (${assignedBtvn.length} BTVN • ${pendingBtvn.length} chưa nộp) và kho Chuyên Đề / Phiếu Bài Tập theo lộ trình</p>
+            ${tab === 'homeworks' ? `
+            <section class="khung-muc bg-white rounded-2xl border border-slate-200 shadow-sm">
+              ${this.dauMucHtml({ icon: 'fa-layer-group', ten: mucDangMo.ten, dem: allowedHomeworks.length, moTa: mucDangMo.moTa })}
+              <div class="thanh-loc">
+                <div class="nhom-nut" role="group" aria-label="Loại bài">
+                  ${[
+                    ['ALL', 'Tất cả', allowedHomeworks.length, false],
+                    ['homework', 'Bài tập về nhà', pendingBtvn.length > 0 ? `${pendingBtvn.length} chưa nộp` : assignedBtvn.length, pendingBtvn.length > 0],
+                    ['document', 'Chuyên đề, phiếu', allowedHomeworks.length - assignedBtvn.length, false]
+                  ].map(([k, chu, dem, gap]) => `<button type="button" onclick="App.onStudentHwFilterInput('kind', '${k}')" class="${(this.state.studentHwKindFilter || 'ALL') === k ? 'dang-chon' : ''}">${chu}${this.demHtml(dem, gap)}</button>`).join('')}
                 </div>
-                <div class="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-                  <button type="button" onclick="App.setStudentMainTab('readings')" class="ui-btn bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 shadow-2xs shrink-0">
-                    <i class="fa-solid fa-book-bookmark"></i>
-                    <span>Tài Liệu Tự Đọc (${allowedReadings.length})</span>
-                  </button>
-                  <button type="button" onclick="App.syncFromCloud({ manual: true })" class="ui-btn bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs shrink-0">
-                    <i class="fa-solid fa-arrows-rotate ${this.state.cloudSyncStatus === 'syncing' ? 'fa-spin' : ''}"></i>
-                    <span>Cập nhật mới</span>
-                  </button>
-                </div>
-              </div>
-
-              <!-- Thanh Phân Loại (BTVN / Chuyên đề) + Khối 6 – 12 & Tìm Kiếm -->
-              <div class="p-5 sm:p-6 pt-4 pb-3 border-b border-slate-100 bg-slate-50/60 space-y-2.5">
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <button type="button" onclick="App.onStudentHwFilterInput('kind', 'ALL')" class="px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${(!this.state.studentHwKindFilter || this.state.studentHwKindFilter === 'ALL') ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'}">
-                    Tất cả (${allowedHomeworks.length})
-                  </button>
-                  <button type="button" onclick="App.onStudentHwFilterInput('kind', 'homework')" class="px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer inline-flex items-center gap-1.5 ${this.state.studentHwKindFilter === 'homework' ? 'bg-[#650f12] text-white border-[#650f12] shadow-xs' : 'bg-white text-[#650f12] border-[#650f12]/25 hover:bg-red-50'}">
-                    <i class="fa-solid fa-pen-to-square"></i><span>Bài Tập Về Nhà (${assignedBtvn.length})</span>
-                    ${pendingBtvn.length > 0 ? `<span class="px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${this.state.studentHwKindFilter === 'homework' ? 'bg-amber-300 text-[#650f12]' : 'bg-rose-600 text-white'}">${pendingBtvn.length} cần nộp</span>` : ''}
-                  </button>
-                  <button type="button" onclick="App.onStudentHwFilterInput('kind', 'document')" class="px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer inline-flex items-center gap-1.5 ${this.state.studentHwKindFilter === 'document' ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'}">
-                    <i class="fa-solid fa-folder-tree text-emerald-700"></i><span>Chuyên Đề &amp; Phiếu Bài Tập (${allowedHomeworks.length - assignedBtvn.length})</span>
-                  </button>
-                </div>
-
                 ${this.renderCurriculumGradeAccessBarHtml('student', allRoadmapHomeworks)}
-
-                <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-2 border-t border-slate-200/70">
-                  <div class="flex-1 relative">
-                    <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-2.5 text-slate-400 text-xs"></i>
-                    <input
-                      id="studentHwSearchInput"
-                      type="text"
-                      oninput="App.onStudentHwFilterInput('query', this.value)"
-                      placeholder="Tìm theo tên Chương, Bài học, Phân dạng (Dạng 01, Oxyz...), BTVN, nhóm lớp..."
-                      value="${this.state.studentHwSearchQuery || ''}"
-                      class="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium focus:border-indigo-500 outline-none transition"
-                    />
+                <div class="flex items-center gap-2">
+                  <div class="o-tim">
+                    <i class="fa-solid fa-magnifying-glass"></i>
+                    <input id="studentHwSearchInput" type="text" oninput="App.onStudentHwFilterInput('query', this.value)" placeholder="Tìm chương, bài, dạng" aria-label="Tìm chương, bài, dạng" value="${this.escapeHtmlAttr(this.state.studentHwSearchQuery || '')}" />
                   </div>
-                  <button onclick="App.resetStudentHwFilter()" class="px-3.5 py-2 bg-slate-200/80 hover:bg-slate-300 text-slate-700 rounded-xl text-xs font-bold transition inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0">
-                    <i class="fa-solid fa-rotate-left"></i><span>Đặt lại</span>
-                  </button>
+                  ${this.nutDatLaiHtml('App.resetStudentHwFilter()', Boolean(locPhieu))}
                 </div>
               </div>
-
-              <div id="studentHwListContainer" class="p-4 sm:p-6">
+              <div id="studentHwListContainer" class="p-3 sm:p-5">
                 ${this.renderStudentHwExplorerHtml()}
               </div>
             </section>
             ` : ''}
 
-            ${this.state.studentMainTab === 'readings' ? this.renderReadingLibrarySectionHtml('student') : ''}
+            ${tab === 'readings' ? this.renderReadingLibrarySectionHtml('student') : ''}
 
-            ${this.state.studentMainTab === 'grades' ? `
-            <!-- 3. Kết Quả & So Sánh Lớp / Khối -->
-            <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div class="p-5 sm:p-6 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-gradient-to-r from-slate-50 via-white to-indigo-50/30">
-                <div>
-                  <h3 class="text-lg font-bold text-slate-900 flex items-center">
-                    <i class="fa-solid fa-chart-simple text-indigo-600 mr-2"></i>
-                    Kết Quả Làm Bài &amp; So Sánh Lớp / Khối
-                  </h3>
-                  <p class="text-xs text-slate-500 mt-0.5">Theo dõi điểm số cá nhân và đối chiếu kết quả trong phạm vi lớp hoặc khối của bạn khi Giáo viên mở quyền</p>
-                </div>
+            ${trangMo ? `
+            <section class="khung-muc bg-white rounded-2xl border border-slate-200 shadow-sm">
+              ${this.dauMucHtml({ icon: this.iconAnToan(trangMo.icon, 'fa-file-lines'), ten: NoiDung.esc(trangMo.ten) })}
+              <div class="p-4 sm:p-6 nd-van-ban" data-co-cong-thuc>${NoiDung.vanBan(trangMo.noiDung)}</div>
+            </section>` : ''}
 
-                ${(this.state.settings && this.state.settings.allowStudentViewOwnScore) ? `
-                  <div class="bg-slate-100 p-1 rounded-xl border border-slate-200 grid grid-cols-2 sm:flex text-xs font-semibold w-full sm:w-auto">
-                    <button id="studentTabMineBtn" onclick="App.setStudentScoreTab('mine')" class="px-2.5 sm:px-3 py-1.5 rounded-lg transition cursor-pointer flex items-center justify-center gap-1 min-w-0 ${this.state.studentScoreTab === 'mine' ? 'bg-white shadow-xs text-indigo-600 font-bold' : 'text-slate-600 hover:text-slate-900'}">
-                      <i class="fa-solid fa-user shrink-0"></i><span class="truncate">Kết Quả Cá Nhân</span>
-                    </button>
-                    <button id="studentTabClassBoardBtn" onclick="App.setStudentScoreTab('classBoard')" class="px-2.5 sm:px-3 py-1.5 rounded-lg transition cursor-pointer flex items-center justify-center gap-1 min-w-0 ${this.state.studentScoreTab === 'classBoard' ? 'bg-white shadow-xs text-indigo-600 font-bold' : 'text-slate-600 hover:text-slate-900'}">
-                      <i class="fa-solid fa-ranking-star shrink-0"></i>
-                      <span class="truncate">So Sánh Lớp / Khối</span>
-                      ${!this.isStudentCompareAllowed() ? '<i class="fa-solid fa-lock text-[10px] text-slate-400 shrink-0" title="Đang khóa bởi Giáo viên"></i>' : ''}
-                    </button>
-                  </div>
-                ` : ''}
-              </div>
+            ${tab === 'grades' ? `
+            <section class="khung-muc bg-white rounded-2xl border border-slate-200 shadow-sm">
+              ${this.dauMucHtml({
+                icon: 'fa-chart-simple', ten: mucDangMo.ten, moTa: mucDangMo.moTa,
+                phai: (this.state.settings && this.state.settings.allowStudentViewOwnScore) ? `
+                  <div class="nhom-nut">
+                    <button type="button" id="studentTabMineBtn" onclick="App.setStudentScoreTab('mine')" class="${this.state.studentScoreTab !== 'classBoard' ? 'dang-chon' : ''}">Của em</button>
+                    <button type="button" id="studentTabClassBoardBtn" onclick="App.setStudentScoreTab('classBoard')" class="${this.state.studentScoreTab === 'classBoard' ? 'dang-chon' : ''}">So với lớp, khối${!this.isStudentCompareAllowed() ? ' <i class="fa-solid fa-lock text-[10px]" title="Giáo viên đang khóa"></i>' : ''}</button>
+                  </div>` : ''
+              })}
 
-              <div class="p-5 sm:p-6">
+              <div class="p-4 sm:p-5">
 
               ${!(this.state.settings && this.state.settings.allowStudentViewOwnScore) ? `
                 <!-- Trạng thái giáo viên khóa xem điểm -->
@@ -9577,9 +9275,9 @@ const App = {
                   <div class="w-12 h-12 mx-auto rounded-full bg-amber-100 flex items-center justify-center text-amber-600 text-xl font-bold shadow-sm">
                     <i class="fa-solid fa-lock"></i>
                   </div>
-                  <h4 class="text-base font-bold">Điểm Thi Đang Được Giáo Viên Bảo Mật</h4>
+                  <h4 class="text-base font-bold">Điểm chưa được công bố</h4>
                   <p class="text-xs text-amber-700 max-w-md mx-auto">
-                    Bài làm của bạn đã được ghi nhận an toàn trên hệ thống. Giáo viên đang khóa chế độ xem điểm để tổng kết chung cho cả lớp. Kết quả sẽ hiển thị ngay khi giáo viên công bố.
+                    Bài làm đã được lưu. Điểm sẽ hiện ở đây khi thầy cô công bố.
                   </p>
                 </div>
               ` : (this.state.studentScoreTab === 'classBoard') ? `
@@ -9589,13 +9287,13 @@ const App = {
                     <div class="w-12 h-12 mx-auto rounded-full bg-indigo-100 flex items-center justify-center text-indigo-600 text-xl font-bold shadow-xs">
                       <i class="fa-solid fa-lock"></i>
                     </div>
-                    <h4 class="text-base font-bold text-slate-900">Bảng So Sánh Lớp / Khối Đang Khóa</h4>
+                    <h4 class="text-base font-bold text-slate-900">Chưa mở phần so sánh</h4>
                     <p class="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
-                      Học sinh chỉ có quyền xem bảng đối chiếu kết quả với <strong>Lớp của mình</strong> hoặc <strong>Toàn khối của mình</strong> khi Giáo viên mở quyền hiển thị.
+                      Khi thầy cô mở, em xem được thứ hạng của mình trong lớp hoặc trong khối.
                     </p>
                     <div class="pt-1">
                       <button type="button" onclick="App.setStudentScoreTab('mine')" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer inline-flex items-center gap-1.5">
-                        <i class="fa-solid fa-arrow-left"></i><span>Quay lại Kết Quả Cá Nhân</span>
+                        <i class="fa-solid fa-arrow-left"></i><span>Về kết quả của em</span>
                       </button>
                     </div>
                   </div>
@@ -9770,46 +9468,24 @@ const App = {
               ` : `
                 <!-- TAB 1: BÀI LÀM VÀ LỜI GIẢI CỦA BẢN THÂN -->
                 <!-- Thống kê tổng hợp các đợt thi của học sinh -->
-                <div class="bg-gradient-to-r from-indigo-50 to-blue-50 border border-indigo-100 rounded-xl p-4 mb-4">
-                  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                    <div>
-                      <span class="text-xs font-bold text-indigo-700 uppercase tracking-wider flex items-center">
-                        <i class="fa-solid fa-chart-line mr-1.5"></i>Tiến trình điểm số qua các đợt thi
-                      </span>
-                      <p class="text-xs text-slate-500 mt-0.5">Theo dõi kết quả làm bài và điểm trung bình qua từng vòng khảo sát</p>
-                    </div>
-                    <div class="flex flex-wrap items-center gap-2">
-                      ${this.state.exams.filter(ex => this.isStudentAllowedExam(ex, u) || myExamSubmissions.some(s => s.examId === ex.id)).map((ex) => {
-                        const sSub = myExamSubmissions.find(s => s.examId === ex.id);
-                        const catShort = this.getExamCategoryMeta(this.inferExamCategory(ex)).short;
-                        const label = `K${ex.grade || 12} • ${catShort}`;
-                        return `
-                          <div class="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border bg-white shadow-xs text-xs" title="${ex.title}">
-                            <span class="font-bold text-slate-600">${label}:</span>
-                            ${sSub ? `
-                              <span class="font-mono font-extrabold text-indigo-600">${Number(sSub.scoreResult.totalScore).toFixed(2)}đ</span>
-                            ` : `
-                              <span class="text-slate-400 font-medium">Chưa thi</span>
-                            `}
-                          </div>
-                        `;
-                      }).join('')}
-                      ${myExamSubmissions.length > 0 ? `
-                        <div class="flex items-center space-x-1 px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-600 text-white shadow-xs text-xs font-bold">
-                          <span>ĐTB:</span>
-                          <span class="font-mono">${(myExamSubmissions.reduce((a, b) => a + Number(b.scoreResult.totalScore), 0) / myExamSubmissions.length).toFixed(2)}đ</span>
-                        </div>
-                      ` : ''}
-                    </div>
-                  </div>
-                </div>
+                ${myExamSubmissions.length > 0 ? `
+                <p class="dau-muc-mota mb-3">Điểm trung bình <strong class="the-kq-diem">${(myExamSubmissions.reduce((a, b) => a + Number(b.scoreResult.totalScore), 0) / myExamSubmissions.length).toFixed(2)}</strong> qua ${myExamSubmissions.length} lượt thi</p>` : ''}
 
                 ${myExamSubmissions.length === 0 ? `
                   <div class="bg-white rounded-xl p-8 text-center border border-slate-200 text-slate-500">
-                    <p>Bạn chưa hoàn thành đề thi nào. Hãy chọn đề ở mục <strong>Đề Thi &amp; Kiểm Tra</strong> để bắt đầu làm bài!</p>
+                    <p>Chưa có bài thi nào. Vào mục đề thi, chọn một đề để làm; điểm sẽ hiện ở đây.</p>
                   </div>
                 ` : `
-                  <div class="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
+                  <div class="sm:hidden">
+                    ${myExamSubmissions.map(sub => this.theKetQuaHtml({
+                      ten: this.escapeHtmlAttr(sub.examTitle || ((this.state.exams || []).find(e => e.id === sub.examId) || {}).title || 'Bài đã nộp'),
+                      ngay: new Date(sub.submittedAt).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }),
+                      nhan: `Lần ${this.escapeHtmlAttr(sub.attemptNumber || 1)}${(sub.tabSwitches || sub.screenshotCount) ? ` · rời màn hình ${this.escapeHtmlAttr(sub.tabSwitches || sub.screenshotCount)} lần` : ''}`,
+                      diem: this.escapeHtmlAttr(sub.scoreResult.totalScore),
+                      lam: `App.viewSubmissionDetail('${this.jsId(sub.id)}')`, nutChu: 'Xem'
+                    })).join('')}
+                  </div>
+                  <div class="hidden sm:block bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
                     <div class="overflow-x-auto">
                       <table class="min-w-full divide-y divide-slate-200 text-left text-sm">
                         <thead class="bg-slate-50 text-xs uppercase tracking-wider text-slate-500">
@@ -9872,13 +9548,17 @@ const App = {
                 `}
 
                 ${myHwSubmissions.length > 0 ? `
-                  <div class="mt-6 bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
-                    <div class="px-5 py-3.5 bg-[#fbf7ef] border-b border-[#e6dbcd] flex items-center justify-between gap-2">
-                      <span class="text-xs sm:text-sm font-extrabold text-[#650f12] flex items-center gap-2">
-                        <i class="fa-solid fa-book-open-reader"></i>
-                        <span>Lịch Sử Nộp &amp; Nhận Xét Bài Tập Về Nhà (${myHwSubmissions.length})</span>
-                      </span>
-                    </div>
+                  <h4 class="tieu-de-nho mt-6">Bài tập về nhà đã nộp${this.demHtml(myHwSubmissions.length)}</h4>
+                  <div class="sm:hidden">
+                    ${myHwSubmissions.map(sub => this.theKetQuaHtml({
+                      ten: this.escapeHtmlAttr(sub.examTitle || ((this.state.exams || []).find(e => e.id === sub.examId) || {}).title || 'Bài đã nộp'),
+                      ngay: new Date(sub.submittedAt).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }),
+                      nhan: `${sub.isLate ? 'Nộp muộn' : 'Đúng hạn'}${sub.teacherComment ? ` · ${this.escapeHtmlAttr(sub.teacherComment)}` : ''}`,
+                      diem: sub.pendingManualGrade ? 'Chờ chấm' : this.escapeHtmlAttr(sub.scoreResult.totalScore),
+                      lam: sub.hwMode === 'interactive' ? `App.viewSubmissionDetail('${this.jsId(sub.id)}')` : `App.viewPhotoHomeworkSubmissionModal('${this.jsId(sub.id)}')`, nutChu: 'Xem'
+                    })).join('')}
+                  </div>
+                  <div class="hidden sm:block bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
                     <div class="overflow-x-auto">
                       <table class="min-w-full divide-y divide-slate-200 text-left text-sm">
                         <thead class="bg-slate-50 text-xs uppercase tracking-wider text-slate-500">
@@ -9925,42 +9605,38 @@ const App = {
             </section>
             ` : ''}
 
-            ${this.state.studentMainTab === 'rewards' ? this.renderStudentRewardsSectionHtml(u, rewardStats) : ''}
-            ${this.state.studentMainTab === 'chibank' ? `
+            ${tab === 'rewards' ? this.renderStudentRewardsSectionHtml(u, rewardStats) : ''}
+            ${tab === 'chibank' ? `
               <section id="studentChiBankSection" class="bg-white rounded-2xl border border-slate-200 shadow-sm">
                 <div id="chiBankMountHost" class="min-h-[540px]"></div>
               </section>
             ` : ''}
+
+            ${lienKet.length ? `
+            <section aria-label="Liên kết">
+              <h3 class="tieu-de-nho">Liên kết của lớp</h3>
+              <div class="luoi-lk">
+                ${lienKet.map(l => `
+                  <a href="${NoiDung.url(l.url)}" target="_blank" rel="noopener noreferrer" class="the-lk">
+                    <i class="fa-solid ${this.iconAnToan(l.icon, 'fa-link')}"></i>
+                    <span class="min-w-0"><strong>${NoiDung.esc(l.ten)}</strong>${l.moTa ? `<small>${NoiDung.esc(l.moTa)}</small>` : ''}</span>
+                  </a>`).join('')}
+              </div>
+            </section>` : ''}
           </div>
         </main>
 
-        <!-- Footer Cổng Học Sinh -->
-        <footer class="mt-auto py-5 border-t border-slate-200 bg-white/70 backdrop-blur-md text-center text-xs text-slate-500 space-y-1">
-          <div>
-            &copy; 2026 Lớp Toán Anh Chí — <strong>Thầy Huỳnh Thanh Chí</strong> · Khối 6 – 12 · Zalo: <a href="https://zalo.me/0905957716" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 font-semibold">${this.TEACHER_PHONE}</a>
-          </div>
-          <div class="flex items-center justify-center flex-wrap gap-2 sm:gap-3 text-[11px] text-slate-400 px-4">
-            <a href="https://thanhchi113.github.io/" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 transition underline">Website chính thức</a>
-            <span>•</span>
-            <a href="https://thanhchi113.github.io/#lop-hoc" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 transition underline">Lịch các lớp</a>
-            <span>•</span>
-            <a href="https://thanhchi113.github.io/#thanh-tich" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 transition underline">Bảng vàng thành tích</a>
-            <span>•</span>
-            <a href="https://thanhchi113.github.io/tai-lieu.html" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 transition underline">Kho tài liệu PDF</a>
-          </div>
-          <div class="pt-1.5 lg:hidden">
-            <button type="button" onclick="App.scrollToTop()" class="px-3.5 py-1.5 rounded-full bg-white hover:bg-indigo-50 text-indigo-700 border border-slate-200 text-[11px] font-bold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer">
-              <i class="fa-solid fa-arrow-up"></i><span>Lên đầu trang</span>
-            </button>
-          </div>
-        </footer>
-
-        <!-- Floating Scroll-To-Top Button (Chỉ hiện khi đã cuộn xuống, không bao giờ đè lên nút nội dung) -->
-        <button type="button" onclick="App.scrollToTop()" class="scroll-top-fab rounded-full bg-indigo-600 hover:bg-indigo-700 text-white shadow-xl flex items-center justify-center active:scale-95 cursor-pointer border-2 border-white" title="Lên đầu trang">
-          <i class="fa-solid fa-arrow-up text-base"></i>
-        </button>
+        ${this.chanTrangHtml()}
+        ${this.thanhDuoiHtml(dsMuc, tab, 'App.setStudentMainTab')}
+        ${this.nutLenDauHtml()}
       </div>
     `;
+    this.veCongThucTrangRieng(container);
+  },
+
+  veCongThucTrangRieng(goc) {
+    if (!goc || typeof goc.querySelectorAll !== 'function' || typeof MathRenderer === 'undefined' || typeof MathRenderer.renderMathInElementSafe !== 'function') return;
+    goc.querySelectorAll('[data-co-cong-thuc], .nd-vb').forEach(el => { try { MathRenderer.renderMathInElementSafe(el); } catch (_) {} });
   },
 
   // Xác nhận thi lại đề thi
@@ -9995,6 +9671,7 @@ const App = {
         return;
       }
     }
+    if (this.hoiTruocKhiRoi(() => this.goHome())) return;
     document.querySelectorAll('[id$="Modal"], #appSystemDialog').forEach(el => el.remove());
     document.body.classList.remove('in-exam');
     document.documentElement.style.overflow = '';
@@ -10005,7 +9682,7 @@ const App = {
     this.state.adminMainTab = 'main';
     this.state.adminViewTab = 'matrix';
     this.state.adminClassFilter = 'ALL';
-    this.state.studentMainTab = 'exams';
+    this.state.studentMainTab = this.mucDauHocSinh();
     this.state.studentExamSearchQuery = '';
     this.state.studentExamGradeFilter = 'ALL';
     this.state.studentExamCategoryFilter = 'ALL';
@@ -10103,7 +9780,7 @@ const App = {
           <div class="pt-1">
             <button type="button" id="studentEmptySyncBtn" onclick="App.syncFromCloud({ manual: true })" class="ui-btn bg-indigo-600 hover:bg-indigo-700 text-white px-4 shadow-sm">
               <i class="fa-solid fa-arrows-rotate ${this.state.cloudSyncStatus === 'syncing' ? 'fa-spin' : ''}"></i>
-              <span>Tải Đề Thi Mới</span>
+              <span>Tải đề mới</span>
             </button>
           </div>
         </div>
@@ -10128,71 +9805,26 @@ const App = {
           const studentExamSubs = subsSource.filter(s => s.examId === ex.id);
           const attemptsCount = studentExamSubs.length;
           const latestSub = studentExamSubs[0];
-          const displayFileName = ex.pdf_name || ex.pdf_url || '';
           const catMeta = this.getExamCategoryMeta(ex.category || this.inferExamCategory(ex));
+          const duocXemDiem = Boolean(this.state.settings && this.state.settings.allowStudentViewOwnScore) && !(latestSub && latestSub.pendingManualGrade);
           return `
-            <div class="ltac-card-hover bg-white rounded-2xl p-5 border border-slate-200 shadow-xs transition flex flex-col justify-between space-y-3">
-              <div>
-                <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-                  <div class="flex items-center flex-wrap gap-1.5">
-                    <span class="px-2.5 py-0.5 rounded-lg text-xs font-extrabold font-mono bg-indigo-50 text-indigo-700 border border-indigo-100">
-                      Khối ${ex.grade || 12}
-                    </span>
-                    <span class="px-2 py-0.5 rounded-lg text-[11px] font-bold border inline-flex items-center gap-1 ${catMeta.badge}">
-                      <i class="fa-solid ${catMeta.icon}"></i><span>${catMeta.label}</span>
-                    </span>
-                    <span class="px-2.5 py-0.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200">
-                      ${ex.roundLabel || 'Đợt 1'}
-                    </span>
-                  </div>
-                  <div class="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                    ${attemptsCount > 0 ? `<span class="px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[11px]"><i class="fa-solid fa-rotate-right mr-1"></i>Đã thi ${attemptsCount} lần</span>` : ''}
-                    <span class="inline-flex items-center font-semibold whitespace-nowrap"><i class="fa-regular fa-clock mr-1 text-slate-400"></i>${ex.time_minutes || 90} phút</span>
-                  </div>
-                </div>
-                <h4 class="text-sm sm:text-base font-bold font-serif text-slate-900 mb-1.5 leading-snug line-clamp-2" title="${ex.title}">${ex.title}</h4>
-                <p class="text-xs text-slate-500 mb-2 line-clamp-2">${ex.description || 'Cấu trúc 3 phần: Phần I (12 câu), Phần II (4 câu Đúng/Sai), Phần III (6 câu Trả lời ngắn).'}</p>
-                ${displayFileName ? `
-                  <div class="text-[11px] text-slate-400 font-mono truncate" title="${displayFileName}">
-                    <i class="fa-solid fa-file-pdf text-red-400 mr-1"></i>${displayFileName}
-                  </div>
-                ` : ''}
+            <div class="the-de">
+              <div class="the-de-ten"><span class="line-clamp-2" title="${this.escapeHtmlAttr(ex.title)}">${this.escapeHtmlAttr(ex.title)}</span></div>
+              <div class="the-de-tt">
+                <span class="nhan-de ${catMeta.badge}">${catMeta.label}</span>
+                <span>Khối ${ex.grade || 12}</span>
+                <span>${this.escapeHtmlAttr(ex.roundLabel || 'Đợt 1')}</span>
+                <span><i class="fa-regular fa-clock"></i> ${ex.time_minutes || 90} phút</span>
               </div>
-
-              <div class="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              ${ex.description ? `<p class="text-xs text-slate-500 line-clamp-2">${this.escapeHtmlAttr(ex.description)}</p>` : ''}
+              <div class="the-de-nut">
                 ${attemptsCount > 0 ? `
-                  <div class="grid grid-cols-1 xs:grid-cols-2 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2 w-full sm:w-auto">
-                    <button type="button" onclick="App.viewSubmissionDetail('${this.jsId(latestSub.id)}')" class="min-w-0 ui-btn bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100">
-                      <i class="fa-solid fa-eye shrink-0"></i><span>Xem lại (${this.escapeHtmlAttr(latestSub.scoreResult.totalScore)}đ)</span>
-                    </button>
-                    <button type="button" onclick="App.confirmRetakeExam('${ex.id}')" class="min-w-0 ui-btn text-white bg-amber-600 hover:bg-amber-700 shadow-xs">
-                      <i class="fa-solid fa-rotate-right shrink-0"></i><span>Thi Lại (Lần ${attemptsCount + 1})</span>
-                    </button>
-                    <button type="button" onclick="App.showExamLayoutModal('${ex.id}')" class="xs:col-span-2 sm:col-span-1 min-w-0 ui-btn bg-slate-50 hover:bg-indigo-50 text-indigo-700 border border-slate-200" title="Xem trước & chọn cách hiển thị Đề PDF và Ô điền đáp án">
-                      <i class="fa-solid fa-table-columns shrink-0"></i><span>Bố cục thi</span>
-                    </button>
-                  </div>
-                  <span class="text-[11px] text-slate-400 text-center sm:text-right">Gần nhất: ${new Date(latestSub.submittedAt).toLocaleDateString('vi-VN')}</span>
+                  <button type="button" onclick="App.viewSubmissionDetail('${this.jsId(latestSub.id)}')" class="ui-btn ui-btn-primary"><i class="fa-solid fa-eye"></i><span>Xem lại bài</span></button>
+                  <button type="button" onclick="App.confirmRetakeExam('${ex.id}')" class="ui-btn ui-btn-secondary"><i class="fa-solid fa-rotate-right"></i><span>Thi lại</span></button>
+                  <span class="the-de-kq">${duocXemDiem ? `<b>${this.escapeHtmlAttr(latestSub.scoreResult.totalScore)}</b> điểm · ` : ''}đã thi ${attemptsCount} lần</span>
                 ` : `
-                  <div class="grid grid-cols-1 xs:grid-cols-2 sm:flex items-stretch sm:items-center gap-2 w-full sm:w-auto">
-                    <button type="button" onclick="App.startExam('${ex.id}')" class="min-w-0 ui-btn px-3 sm:px-4 text-white bg-indigo-600 hover:bg-indigo-700 shadow-xs">
-                      <i class="fa-solid fa-play text-[10px] shrink-0"></i>
-                      <span>Vào Làm Bài</span>
-                    </button>
-                    ${this.hasStructuredQuestions(ex) ? `
-                      <button type="button" onclick="App.previewExamQuestionsMst('${ex.id}')" class="min-w-0 ui-btn bg-emerald-50 hover:bg-emerald-100 text-[#0a5149] border border-emerald-200 px-3" title="Xem từng câu hỏi chuẩn MST">
-                        <i class="fa-solid fa-layer-group shrink-0"></i>
-                        <span>Xem câu hỏi (MST)</span>
-                      </button>
-                    ` : `
-                      <button type="button" onclick="App.showExamLayoutModal('${ex.id}')" class="min-w-0 ui-btn bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-3" title="Xem trước & chọn bố cục Đề PDF và Ô đáp án trước khi thi">
-                        <i class="fa-solid fa-table-columns shrink-0"></i>
-                        <span class="sm:hidden">Bố cục thi</span>
-                        <span class="hidden sm:inline">Xem trước bố cục</span>
-                      </button>
-                    `}
-                  </div>
-                  <span class="text-[11px] text-slate-400 text-center sm:text-right">Chưa làm bài</span>
+                  <button type="button" onclick="App.startExam('${ex.id}')" class="ui-btn ui-btn-primary"><i class="fa-solid fa-play text-[10px]"></i><span>Vào làm bài</span></button>
+                  <span class="the-de-kq">Chưa làm</span>
                 `}
               </div>
             </div>
@@ -10278,92 +9910,15 @@ const App = {
     const allMerged = this.getMergedWorksheets({ includeEmptySlots: true });
     const list = allowedItems || (isAdmin ? allMerged : allMerged.filter(h => this.isStudentAllowedHomework(h, u)));
     const curGrade = isAdmin ? (this.state.hwGradeFilter || 'ALL') : (this.state.studentHwGradeFilter || 'ALL');
-    const fnName = isAdmin ? 'App.onHwFilterInput' : 'App.onStudentHwFilterInput';
-    const cat = this.getCurriculumCatalog();
-
-    if (isAdmin) {
-      return `
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar flex-nowrap sm:flex-wrap pb-0.5 sm:pb-0">
-            <span class="text-[11px] font-bold text-slate-500 mr-1 inline-flex items-center gap-1 shrink-0">
-              <i class="fa-solid fa-layer-group text-indigo-500"></i><span>Bảng Sheet &amp; Cây Thư Mục theo Khối:</span>
-            </span>
-            <button type="button" onclick="${fnName}('grade', 'ALL')" class="h-8 px-3 rounded-xl text-xs font-bold transition cursor-pointer shrink-0 inline-flex items-center ${curGrade === 'ALL' ? 'bg-indigo-600 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'}">
-              Tất cả (${list.length})
-            </button>
-            ${[12, 11, 10, 9, 8, 7, 6].map(g => {
-              const cnt = list.filter(e => Number(e.grade || 12) === g).length;
-              if (g < 10 && cnt === 0) return '';
-              const chCnt = (cat.chapters || []).filter(c => Number(c.grade) === g).length;
-              const active = String(curGrade) === String(g);
-              return `
-                <button type="button" onclick="${fnName}('grade', '${g}')" class="h-8 px-3 rounded-xl text-xs font-bold transition cursor-pointer shrink-0 inline-flex items-center gap-1.5 ${active ? 'bg-[#650f12] text-[#ffe27d] shadow-sm' : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'}">
-                  <span>Khối ${g}</span>
-                  <span class="px-1.5 py-0.2 rounded-full text-[10px] font-mono ${active ? 'bg-white/20 text-white' : 'bg-amber-50 text-[#650f12] border border-amber-200'}">${chCnt > 0 ? `${chCnt}C · ` : ''}${cnt}</span>
-                </button>
-              `;
-            }).join('')}
-          </div>
-          <div class="flex flex-wrap items-center gap-1.5 shrink-0">
-            <button type="button" id="quickToggleRequireLoginDocsBtn" onclick="App.toggleSetting('requireStudentLoginForDocs')" class="px-3 py-1.5 rounded-xl text-xs font-extrabold border inline-flex items-center gap-1.5 cursor-pointer transition ${this.isStudentLoginRequiredForDocs() ? 'bg-rose-50 hover:bg-rose-100 text-[#650f12] border-rose-300' : 'bg-slate-100 hover:bg-slate-200 text-slate-600 border-slate-200'}" title="Bật/Tắt yêu cầu học sinh phải đăng nhập mới được xem và tải tài liệu">
-              <i class="fa-solid ${this.isStudentLoginRequiredForDocs() ? 'fa-user-lock text-[#650f12]' : 'fa-lock-open text-slate-500'}"></i>
-              <span>Chỉ HS đăng nhập mới xem &amp; tải TL: ${this.isStudentLoginRequiredForDocs() ? 'BẬT' : 'TẮT'}</span>
-            </button>
-            <button type="button" id="openCurriculumAccessModalBtn" onclick="App.showCurriculumAccessModal(${curGrade !== 'ALL' && Number(curGrade) >= 10 ? Number(curGrade) : 12})" class="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-[#650f12] border border-amber-300 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0">
-              <i class="fa-solid fa-user-shield text-amber-700"></i>
-              <span>Phân Quyền Truy Cập Khối (10 · 11 · 12)</span>
-            </button>
-          </div>
-        </div>
-      `;
-    }
-
-    const myGrade = u ? this.getStudentGrade(u) : null;
-    const allowedGrades = this.getStudentAllowedGrades(u);
+    const loc = this.renderExamGradePillsHtml(list, curGrade, isAdmin ? 'App.onHwFilterInput' : 'App.onStudentHwFilterInput');
+    if (!isAdmin) return loc;
     return `
-      <div class="space-y-2">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar flex-nowrap sm:flex-wrap pb-0.5 sm:pb-0">
-            <span class="text-[11px] font-bold text-slate-600 mr-1 inline-flex items-center gap-1 shrink-0">
-              <i class="fa-solid fa-shield-halved text-[#650f12]"></i><span>Khối được phép xem:</span>
-            </span>
-            ${allowedGrades.length > 1 ? `
-              <button type="button" onclick="${fnName}('grade', 'ALL')" class="h-8 px-3 rounded-xl text-xs font-bold transition cursor-pointer shrink-0 inline-flex items-center ${curGrade === 'ALL' ? 'bg-indigo-600 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'}">
-                Tất cả Khối được mở (${list.length})
-              </button>
-            ` : ''}
-            ${[12, 11, 10].map(g => {
-              const isPermitted = allowedGrades.includes(g) || list.some(it => Number(it.grade || 12) === g);
-              const cnt = list.filter(e => Number(e.grade || 12) === g).length;
-              const chCnt = (cat.chapters || []).filter(c => Number(c.grade) === g).length;
-              const active = String(curGrade) === String(g) || (curGrade === 'ALL' && allowedGrades.length === 1 && allowedGrades[0] === g);
-              if (isPermitted) {
-                const isExtraGranted = myGrade && g !== myGrade;
-                return `
-                  <button type="button" onclick="${fnName}('grade', '${g}')" class="h-8 px-3 rounded-xl text-xs font-extrabold transition cursor-pointer shrink-0 inline-flex items-center gap-1.5 ${active ? 'bg-[#650f12] text-[#ffe27d] shadow-sm' : 'bg-white text-slate-800 border border-emerald-300 hover:bg-emerald-50'}">
-                    <i class="fa-solid fa-unlock-keyhole text-[10px] ${active ? 'text-[#ffe27d]' : 'text-emerald-600'}"></i>
-                    <span>Khối ${g}${isExtraGranted ? ' (Được Thầy cấp quyền)' : ''}</span>
-                    <span class="px-1.5 py-0.2 rounded-full text-[10px] font-mono ${active ? 'bg-white/20 text-white' : 'bg-emerald-100 text-emerald-800'}">${chCnt}C · ${cnt}</span>
-                  </button>
-                `;
-              }
-              return `
-                <button type="button" onclick="App.onStudentHwFilterInput('grade', '${g}')" class="h-8 px-3 rounded-xl text-xs font-semibold bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed shrink-0 inline-flex items-center gap-1.5" title="Chỉ học sinh Khối ${g} hoặc được Thầy Chí cho phép mới xem được">
-                  <i class="fa-solid fa-lock text-[10px]"></i>
-                  <span>Khối ${g} (Chỉ HS Khối ${g})</span>
-                </button>
-              `;
-            }).join('')}
-          </div>
-          ${u ? `
-            <span class="text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg inline-flex items-center gap-1.5">
-              <i class="fa-solid fa-user-check text-emerald-600"></i>
-              <span>HS Khối ${myGrade} (${this.escapeHtmlAttr(u.className || 'K' + myGrade)}) • Xem được: <strong>Khối ${allowedGrades.join(', Khối ')}</strong></span>
-            </span>
-          ` : ''}
-        </div>
-      </div>
-    `;
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="min-w-0">${loc}</div>
+        <button type="button" id="openCurriculumAccessModalBtn" onclick="App.showCurriculumAccessModal(${curGrade !== 'ALL' && Number(curGrade) >= 10 ? Number(curGrade) : 12})" class="ui-btn ui-btn-secondary" title="Chọn khối nào, học sinh nào được xem chuyên đề của khối khác">
+          <i class="fa-solid fa-user-shield"></i><span>Ai được xem khối nào</span>
+        </button>
+      </div>`;
   },
 
   showCurriculumAccessModal(initialGrade = 12) {
@@ -10674,84 +10229,29 @@ const App = {
       ...groupedChapters.map(g => g.chapterCode)
     ])].filter(Boolean);
 
+    const tieuDeTaoMoi = [['add-chapter', 'fa-folder-plus', 'Chương'], ['add-lesson', 'fa-folder-open', 'Bài học'], ['add-item', 'fa-file-circle-plus', 'Dạng, phiếu bài tập']];
     return `
-      <div class="mb-4 p-3 sm:p-3.5 rounded-2xl border border-[#e6dbcd] bg-[#fbf7ef]/80 space-y-2.5">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <!-- Chuyển 3 chế độ hiển thị: Bảng Sheet | Cây Thư Mục | Thẻ Chi Tiết -->
-          <div class="flex flex-wrap items-center gap-1.5 min-w-0">
-            <span class="text-[11px] font-extrabold text-[#3d0709] mr-0.5 inline-flex items-center gap-1 shrink-0">
-              <i class="fa-solid fa-table-list text-[#650f12]"></i><span>Chế độ xem:</span>
-            </span>
-            <div class="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-white border border-[#e2d5c4] shadow-2xs">
-              <button type="button" id="hwModeBtn_${scope}_sheet" onclick="App.setHwViewMode('${scope}', 'sheet')" class="px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 ${mode === 'sheet' ? 'bg-[#137333] text-white shadow-xs' : 'text-slate-700 hover:bg-slate-100'}">
-                <i class="fa-solid fa-table"></i><span>Bảng Sheet</span>
-              </button>
-              <button type="button" id="hwModeBtn_${scope}_tree" onclick="App.setHwViewMode('${scope}', 'tree')" class="px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 ${mode === 'tree' ? 'bg-[#650f12] text-white shadow-xs' : 'text-slate-700 hover:bg-slate-100'}">
-                <i class="fa-solid fa-folder-tree"></i><span>Cây Thư Mục</span>
-              </button>
-              <button type="button" id="hwModeBtn_${scope}_cards" onclick="App.setHwViewMode('${scope}', 'cards')" class="px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 ${mode === 'cards' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-700 hover:bg-slate-100'}">
-                <i class="fa-solid fa-grip"></i><span>Thẻ</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- Lọc nhanh Trạng thái Phiếu + Chương + Thu gọn / Mở rộng -->
-          <div class="flex flex-wrap items-center gap-1.5 text-xs min-w-0">
-            <button type="button" onclick="App.onCurriculumFilterInput('${scope}', 'roadmap', 'ALL')" class="px-2.5 py-1.5 rounded-xl font-bold border transition cursor-pointer ${rFilter === 'ALL' ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'}">
-              Tất cả (${filteredItems.length})
-            </button>
-            <button type="button" onclick="App.onCurriculumFilterInput('${scope}', 'roadmap', 'READY')" class="px-2.5 py-1.5 rounded-xl font-bold border transition cursor-pointer inline-flex items-center gap-1 ${rFilter === 'READY' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-emerald-800 border-emerald-200 hover:bg-emerald-50'}">
-              <i class="fa-solid fa-file-circle-check"></i><span>Đã có file (${readyCount})</span>
-            </button>
-            <button type="button" onclick="App.onCurriculumFilterInput('${scope}', 'roadmap', 'PRACTICE')" class="px-2.5 py-1.5 rounded-xl font-bold border transition cursor-pointer inline-flex items-center gap-1 ${rFilter === 'PRACTICE' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-indigo-800 border-indigo-200 hover:bg-indigo-50'}">
-              <i class="fa-solid fa-pen-to-square"></i><span>Làm trực tiếp (${practiceCount})</span>
-            </button>
-
-            ${allChapOptions.length > 0 ? `
-              <select aria-label="Lọc theo Chương" onchange="App.onCurriculumFilterInput('${scope}', 'chapter', this.value)" class="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white font-bold text-slate-700 text-xs outline-none cursor-pointer max-w-[200px] truncate">
-                <option value="ALL" ${chFilter === 'ALL' ? 'selected' : ''}>Tất cả các Chương</option>
-                ${allChapOptions.map(c => `<option value="${this.escapeHtmlAttr(c)}" ${chFilter === c ? 'selected' : ''}>${this.escapeHtmlAttr(c)}</option>`).join('')}
-              </select>
-            ` : ''}
-
-            ${mode !== 'cards' && groupedChapters.length > 0 ? `
-              <button type="button" onclick="App.setAllCurriculumCollapse(false, '${scope}', ${chapKeysJson})" class="px-2 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-600 cursor-pointer" title="Mở rộng toàn bộ các chương">
-                <i class="fa-solid fa-angles-down mr-1"></i>Mở hết
-              </button>
-              <button type="button" onclick="App.setAllCurriculumCollapse(true, '${scope}', ${chapKeysJson})" class="px-2 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-600 cursor-pointer" title="Thu gọn tất cả các chương">
-                <i class="fa-solid fa-angles-up mr-1"></i>Thu gọn
-              </button>
-            ` : ''}
-          </div>
+      <div class="mb-4 flex flex-wrap items-center gap-2">
+        <div class="nhom-nut" role="group" aria-label="Cách xem">
+          ${[['sheet', 'fa-table', 'Bảng'], ['tree', 'fa-folder-tree', 'Thư mục'], ['cards', 'fa-grip', 'Thẻ']].map(([k, ic, chu]) => `<button type="button" id="hwModeBtn_${scope}_${k}" onclick="App.setHwViewMode('${scope}', '${k}')" class="${mode === k ? 'dang-chon' : ''}"><i class="fa-solid ${ic}"></i>${chu}</button>`).join('')}
         </div>
-
-        ${isAdmin ? `
-          <div class="pt-2 border-t border-dashed border-[#dfd3c3] flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-1.5">
-              <span class="text-[11px] font-extrabold text-[#650f12] mr-0.5 inline-flex items-center gap-1">
-                <i class="fa-solid fa-wand-magic-sparkles"></i><span>Quản trị Cây Thư Mục:</span>
-              </span>
-              <button type="button" onclick="App.showCurriculumNodeModal({ mode: 'add-chapter' })" class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-amber-50 text-[#650f12] border border-[#650f12]/25 text-xs font-extrabold transition cursor-pointer inline-flex items-center gap-1" title="Thêm Chương mới vào Cây Thư Mục">
-                <i class="fa-solid fa-folder-plus"></i><span>+ Chương</span>
-              </button>
-              <button type="button" onclick="App.showCurriculumNodeModal({ mode: 'add-lesson' })" class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-amber-50 text-amber-900 border border-amber-300 text-xs font-extrabold transition cursor-pointer inline-flex items-center gap-1" title="Thêm Bài học / Thư mục con mới">
-                <i class="fa-solid fa-folder-open"></i><span>+ Bài Học</span>
-              </button>
-              <button type="button" onclick="App.showCurriculumNodeModal({ mode: 'add-item' })" class="px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-2xs transition cursor-pointer inline-flex items-center gap-1" title="Thêm Dạng / Phiếu bài tập mới vào Cây Thư Mục">
-                <i class="fa-solid fa-plus"></i><span>+ Thêm Dạng</span>
-              </button>
-            </div>
-            <button type="button" id="hwToolbarPreviewStudentBtn" onclick="App.toggleAdminStudentViewMode(true, { studentMainTab: 'homeworks', studentHwViewMode: '${mode}' })" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-2xs transition cursor-pointer inline-flex items-center gap-1.5" title="Xem ngay Cây Thư Mục &amp; Bảng Sheet dưới góc nhìn Học sinh mà không cần thoát Admin">
-              <i class="fa-solid fa-eye"></i><span>Xem Như Học Sinh</span>
-            </button>
-          </div>
-        ` : (this.isTeacherPreviewingAsStudent() ? `
-          <div class="pt-2 border-t border-dashed border-[#dfd3c3] flex flex-wrap items-center justify-end">
-            <button type="button" id="hwToolbarBackToAdminBtn" onclick="App.toggleAdminStudentViewMode(false, { adminMainTab: 'homeworks', hwViewMode: '${mode}' })" class="px-3 py-1.5 rounded-xl bg-[#650f12] hover:bg-[#3d0709] text-[#ffe27d] border border-[#ffe27d]/60 text-xs font-extrabold shadow-2xs transition cursor-pointer inline-flex items-center gap-1.5" title="Quay lại chế độ Giáo Viên để sửa tên, thêm dạng và upload file">
-              <i class="fa-solid fa-user-shield"></i><span>Chế Độ GV (Sửa Cây Thư Mục)</span>
-            </button>
-          </div>
-        ` : '')}
+        <select aria-label="Lọc theo tình trạng phiếu" onchange="App.onCurriculumFilterInput('${scope}', 'roadmap', this.value)" class="o-chon">
+          <option value="ALL" ${rFilter === 'ALL' ? 'selected' : ''}>Mọi phiếu (${filteredItems.length})</option>
+          <option value="READY" ${rFilter === 'READY' ? 'selected' : ''}>Đã có tệp (${readyCount})</option>
+          <option value="PRACTICE" ${rFilter === 'PRACTICE' ? 'selected' : ''}>Làm được trên web (${practiceCount})</option>
+        </select>
+        ${allChapOptions.length > 0 ? `
+          <select aria-label="Lọc theo chương" onchange="App.onCurriculumFilterInput('${scope}', 'chapter', this.value)" class="o-chon max-w-[220px]">
+            <option value="ALL" ${chFilter === 'ALL' ? 'selected' : ''}>Tất cả chương</option>
+            ${allChapOptions.map(c => `<option value="${this.escapeHtmlAttr(c)}" ${chFilter === c ? 'selected' : ''}>${this.escapeHtmlAttr(c)}</option>`).join('')}
+          </select>` : ''}
+        ${mode !== 'cards' && groupedChapters.length > 0 ? `
+          <button type="button" onclick="App.setAllCurriculumCollapse(false, '${scope}', ${chapKeysJson})" class="ui-btn-icon ui-btn-secondary" title="Mở hết các chương" aria-label="Mở hết các chương"><i class="fa-solid fa-angles-down"></i></button>
+          <button type="button" onclick="App.setAllCurriculumCollapse(true, '${scope}', ${chapKeysJson})" class="ui-btn-icon ui-btn-secondary" title="Thu gọn các chương" aria-label="Thu gọn các chương"><i class="fa-solid fa-angles-up"></i></button>` : ''}
+        ${isAdmin ? this.menuThaHtml({
+          nut: '<i class="fa-solid fa-plus"></i><span>Thêm vào cây</span><i class="fa-solid fa-chevron-down text-[10px] opacity-70"></i>',
+          muc: tieuDeTaoMoi.map(([k, icon, chu]) => ({ icon, chu, lam: `App.showCurriculumNodeModal({ mode: '${k}' })` }))
+        }) : ''}
       </div>
     `;
   },
@@ -14352,16 +13852,16 @@ const App = {
             <div>
               <h3 class="text-base sm:text-lg font-extrabold text-slate-900 flex items-center gap-2">
                 <i class="fa-solid fa-gift text-amber-600"></i>
-                <span>Yêu Cầu Đổi Phần Thưởng Từ Học Sinh (${allRedemptions.length})</span>
+                <span>Học sinh xin đổi quà</span>${this.demHtml(allRedemptions.length)}
               </h3>
-              <p class="text-xs text-slate-500 mt-0.5">Xác nhận khi đã trao quà trên lớp hoặc hoàn điểm lại cho học sinh</p>
+              <p class="text-xs text-slate-500 mt-0.5">Trao quà xong thì xác nhận, không trao thì trả lại điểm.</p>
             </div>
           </div>
 
           <div class="p-4 sm:p-6">
             ${allRedemptions.length === 0 ? `
               <div class="p-6 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
-                Hiện chưa có yêu cầu đổi phần thưởng nào từ học sinh.
+                Chưa có học sinh nào xin đổi quà.
               </div>
             ` : `
               <div class="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
@@ -14383,10 +13883,10 @@ const App = {
                     <div class="flex flex-wrap items-center gap-2 shrink-0">
                       ${r.status === 'pending' ? `
                         <button type="button" onclick="App.fulfillRewardRedemption('${this.jsId(r.studentId)}', '${this.jsId(r.id)}')" class="ui-btn bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs">
-                          <i class="fa-solid fa-check shrink-0"></i><span>Đã Trao Thưởng</span>
+                          <i class="fa-solid fa-check shrink-0"></i><span>Đã trao</span>
                         </button>
                         <button type="button" onclick="App.rejectRewardRedemption('${this.jsId(r.studentId)}', '${this.jsId(r.id)}')" class="ui-btn bg-slate-100 hover:bg-red-50 text-slate-700 hover:text-red-600 border border-slate-200">
-                          <i class="fa-solid fa-rotate-left shrink-0"></i><span>Hoàn Điểm</span>
+                          <i class="fa-solid fa-rotate-left shrink-0"></i><span>Trả lại điểm</span>
                         </button>
                       ` : r.status === 'fulfilled' ? `
                         <span class="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
@@ -14410,9 +13910,9 @@ const App = {
           <div>
             <h4 class="text-base font-extrabold text-slate-900 flex items-center gap-2">
               <i class="fa-solid fa-store text-indigo-600"></i>
-              <span>Quản Lý Danh Mục Phần Thưởng (${catalog.length})</span>
+              <span>Danh sách phần thưởng</span>${this.demHtml(catalog.length)}
             </h4>
-            <p class="text-xs text-slate-500">Thêm phần thưởng mới, chỉnh sửa trực tiếp hoặc ẩn/hiện phần thưởng học sinh được đổi (tự động đồng bộ Server)</p>
+            <p class="text-xs text-slate-500">Phần thưởng đang ẩn thì học sinh không thấy.</p>
           </div>
 
           <form onsubmit="event.preventDefault(); App.handleAddRewardCatalogItem();" class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
@@ -14423,7 +13923,7 @@ const App = {
             </select>
             <input type="text" id="newRewardDesc" placeholder="Mô tả ngắn (không bắt buộc)" class="sm:col-span-2 px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs outline-none focus:border-indigo-600 min-w-0">
             <button type="submit" class="sm:col-span-2 ui-btn bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs">
-              <i class="fa-solid fa-plus shrink-0"></i><span>Thêm Quà</span>
+              <i class="fa-solid fa-plus shrink-0"></i><span>Thêm quà</span>
             </button>
           </form>
 
@@ -14470,13 +13970,13 @@ const App = {
               <div class="flex flex-wrap items-center gap-2">
                 <h4 class="text-base font-extrabold text-slate-900 flex items-center gap-2">
                   <i class="fa-solid fa-ranking-star text-emerald-600"></i>
-                  <span>Bảng Tích Điểm Học Sinh &amp; Cộng / Trừ Điểm Nhanh</span>
+                  <span>Điểm thưởng của học sinh</span>
                 </h4>
                 <span id="adminRewardStudentCountBadge" class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold font-mono">
                   ${studentRows.length} / ${(this.state.students || []).length} HS
                 </span>
               </div>
-              <p class="text-xs text-slate-500 mt-0.5">Tìm nhanh học sinh theo tên, mã HS hoặc lớp để cộng / trừ số điểm tùy chỉnh</p>
+              <p class="text-xs text-slate-500 mt-0.5">Tìm học sinh rồi cộng hoặc trừ điểm ngay trong bảng.</p>
             </div>
 
             <div class="relative w-full md:w-80 shrink-0">
@@ -14822,1003 +14322,248 @@ const App = {
     const filteredStudents = this.getFilteredGradebookStudents();
     const examsList = this.state.exams;
     if (!this.state.adminMainTab) this.state.adminMainTab = 'main';
-    const thMeta = this.getThemeMeta();
-    const swatchHex = (this._lastAccentMeta && this._lastAccentMeta.primaryHex) || this.state.accentHex || '#0a5149';
     const isCloudSyncing = this.state.cloudSyncStatus === 'syncing';
+    const nd = this.noiDungWeb();
+    const tab = this.state.adminMainTab;
+    const dsMuc = [
+      { key: 'main', id: 'adminTabMainBtn', icon: 'fa-table-cells', ten: 'Sổ điểm' },
+      { key: 'exams', id: 'adminTabExamsBtn', icon: 'fa-file-lines', ten: 'Đề thi', dem: this.state.exams.length },
+      { key: 'homeworks', id: 'adminTabHomeworksBtn', icon: 'fa-layer-group', ten: 'Bài tập, chuyên đề', tenNgan: 'Bài tập', dem: pendingHwGradeCount > 0 ? pendingHwGradeCount : nonReadingCount, gap: pendingHwGradeCount > 0 },
+      { key: 'students', id: 'adminTabStudentsBtn', icon: 'fa-users', ten: 'Học sinh', dem: this.state.students.length },
+      { key: 'readings', id: 'adminTabReadingsBtn', icon: 'fa-book-bookmark', ten: 'Tài liệu', dem: adminReadings.length },
+      { key: 'chibank', id: 'adminTabChibankBtn', icon: 'fa-database', ten: 'Ngân hàng câu hỏi' },
+      { key: 'rewards', id: 'adminTabRewardsBtn', icon: 'fa-gift', ten: 'Đổi quà', dem: pendingRedemptions > 0 ? pendingRedemptions : null, gap: pendingRedemptions > 0 },
+      { key: 'noidung', id: 'adminTabNoiDungBtn', icon: 'fa-pen-ruler', ten: 'Nội dung web' },
+      { key: 'settings', id: 'adminTabSettingsBtn', icon: 'fa-sliders', ten: 'Cài đặt' }
+    ];
+    const locDe = (this.state.examGradeFilter && this.state.examGradeFilter !== 'ALL') || (this.state.examCategoryFilter && this.state.examCategoryFilter !== 'ALL') || (this.state.examStatusFilter && this.state.examStatusFilter !== 'ALL') || this.state.examSearchQuery;
+    const locHs = this.state.studentSearchQuery || (this.state.studentGradeFilter && this.state.studentGradeFilter !== 'ALL') || (this.state.studentClassFilter && this.state.studentClassFilter !== 'ALL') || (this.state.studentStatusFilter && this.state.studentStatusFilter !== 'ALL');
+    const locPhieu = (this.state.hwKindFilter && this.state.hwKindFilter !== 'ALL') || (this.state.hwGradeFilter && this.state.hwGradeFilter !== 'ALL') || (this.state.hwClassFilter && this.state.hwClassFilter !== 'ALL') || this.state.hwSearchQuery;
+    const dangHoatDong = this.state.students.filter(s => s.status === 'active').length;
+    const daThi = new Set(this.state.submissions.map(s => s.studentId)).size;
+    const tongPhieu = this.getMergedWorksheets({ includeEmptySlots: true }).length;
+    const phieuSan = this.getMergedWorksheets({ includeEmptySlots: false }).length;
 
     container.innerHTML = `
-      <div class="min-h-screen bg-slate-100 flex flex-col">
-        <!-- Top Nav Đỏ Đô Học Thuật Đồng Bộ Lớp Toán Anh Chí -->
-        <header class="ltac-admin-header text-[#fbf7ef] sticky top-0 z-30">
-          <div class="w-full max-w-[97%] mx-auto px-2.5 sm:px-5 min-h-[56px] sm:min-h-[62px] py-1.5 flex items-center justify-between gap-2">
-            <div class="flex items-center space-x-2 sm:space-x-2.5 cursor-pointer min-w-0 flex-1 sm:flex-initial" onclick="App.goHome()" title="Về trang chủ">
-              <div class="h-9 sm:h-10 px-1.5 py-1 rounded-xl bg-[#fffdf8] flex items-center justify-center shadow-md border border-[#ffe27d]/60 shrink-0">
-                <img src="icons/logo-ch1math.png" alt="Ch1 Math" class="h-full w-auto object-contain">
+      <div class="min-h-screen bg-slate-100 flex flex-col co-thanh-duoi">
+        <header class="sticky top-0 z-30">
+          <div class="ltac-admin-header text-[#fbf7ef]">
+            <div class="w-full max-w-[1600px] mx-auto px-3 sm:px-5 h-14 flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2.5 cursor-pointer min-w-0" onclick="App.goHome()" title="Về trang đầu">
+                <div class="h-9 px-1.5 py-1 rounded-xl bg-[#fffdf8] flex items-center justify-center border border-[#ffe27d]/60 shrink-0">
+                  <img src="icons/logo-ch1math.png" alt="Ch1 Math" class="h-full w-auto object-contain">
+                </div>
+                <div class="min-w-0">
+                  <h1 class="text-sm sm:text-lg font-extrabold font-serif text-white leading-tight truncate">${NoiDung.esc(nd.thuongHieu.tenLop)}</h1>
+                  <span class="block text-[11px] text-[#ffe27d] leading-tight truncate">Trang giáo viên</span>
+                </div>
               </div>
-              <div class="min-w-0">
-                <span class="block text-[10px] sm:text-xs font-bold text-[#ffe27d] uppercase tracking-wider leading-tight truncate">Cổng Giáo Viên · Toán 6 – 12</span>
-                <h1 class="text-sm sm:text-lg font-extrabold font-serif text-white leading-tight truncate">Lớp Toán Anh Chí</h1>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <span id="adminAutoCloudBadge" class="hidden lg:inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-[11px] font-bold border ${isCloudSyncing ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'}" title="Mọi thay đổi tự lưu lên máy chủ">
+                  <i class="fa-solid ${isCloudSyncing ? 'fa-spinner fa-spin' : 'fa-cloud-arrow-up'}"></i>
+                  <span>${isCloudSyncing ? 'Đang lưu…' : 'Tự động lưu'}</span>
+                </span>
+                <button type="button" id="adminPreviewStudentHeaderBtn" onclick="App.toggleAdminStudentViewMode(true)" class="ui-btn nut-dau" title="Xem trang như học sinh, không cần đăng xuất">
+                  <i class="fa-solid fa-eye"></i><span class="hidden sm:inline">Xem như học sinh</span>
+                </button>
+                ${this.menuThaHtml({
+                  ten: 'Tài khoản và cài đặt',
+                  lop: 'ui-btn nut-dau',
+                  nut: `<i class="fa-solid fa-circle-user text-base"></i><span class="hidden sm:inline max-w-[170px] truncate">${this.escapeHtmlAttr(u.fullName)}</span><i class="fa-solid fa-chevron-down text-[10px] opacity-70"></i>`,
+                  dau: `<div class="menu-dau"><strong>${this.escapeHtmlAttr(u.fullName)}</strong><span>Tài khoản ${this.escapeHtmlAttr(u.username || '')}</span></div>`,
+                  muc: [
+                    { icon: 'fa-user-gear', chu: 'Hồ sơ và mật khẩu', id: 'adminProfileHeaderBtn', lam: 'App.showAdminProfileModal()' },
+                    { icon: 'fa-palette', chu: 'Màu sắc, sáng tối', id: 'adminThemeHeaderBtn', lam: 'App.showThemeModal()' },
+                    { icon: 'fa-table-columns', chu: 'Cách bày đề khi thi', id: 'adminLayoutBtn', lam: 'App.showExamLayoutModal()' },
+                    { icon: 'fa-qrcode', chu: 'Mã QR cài lên điện thoại', id: 'adminIosAppBtn', lam: 'App.showIosAppModal()' },
+                    '-',
+                    { icon: 'fa-address-card', chu: 'Thẻ giới thiệu giáo viên', id: 'adminTeacherIntroBtn', lam: 'App.showTeacherIntroModal()' },
+                    nd.lienHe.website ? { icon: 'fa-globe', chu: 'Trang web của lớp', href: nd.lienHe.website } : null,
+                    '-',
+                    { icon: 'fa-right-from-bracket', chu: 'Đăng xuất', lam: 'App.logout()', nguyHiem: true }
+                  ]
+                })}
               </div>
-            </div>
-
-            <div class="flex items-center justify-end gap-1 sm:gap-1.5 shrink-0 max-w-full">
-              <!-- Chỉ báo tự động lưu Server -->
-              <span id="adminAutoCloudBadge" class="hidden 2xl:inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-[11px] font-bold border ${isCloudSyncing ? 'bg-amber-400/20 text-[#ffe27d] border-[#ffe27d]/40' : 'bg-emerald-500/20 text-emerald-200 border-emerald-400/35'}" title="Mọi đề thi, file PDF và cài đặt được tự động lưu lên máy chủ ngay khi tải lên">
-                <i class="fa-solid ${isCloudSyncing ? 'fa-spinner fa-spin' : 'fa-cloud-arrow-up'}"></i>
-                <span>${isCloudSyncing ? 'Đang lưu...' : 'Tự động lưu'}</span>
-              </span>
-
-              <!-- Nút Về Trang Chủ -->
-              <button type="button" onclick="App.goHome()" class="hidden 2xl:inline-flex ui-btn bg-white/10 hover:bg-white/20 text-[#fbf7ef] border border-white/15 shadow-xs" title="Về trang chủ">
-                <i class="fa-solid fa-house text-[#ffe27d]"></i>
-                <span>Trang chủ</span>
-              </button>
-
-              <!-- Nút Xem trước & Chọn Bố cục Đề PDF + Ô Đáp Án -->
-              <button type="button" id="adminLayoutBtn" onclick="App.showExamLayoutModal()" class="hidden md:inline-flex ui-btn-icon xl:w-auto xl:px-3 bg-white/10 hover:bg-white/20 text-[#fbf7ef] text-xs font-bold border border-white/15 shadow-xs xl:gap-1.5" title="Xem trước & chọn bố cục hiển thị Đề PDF và Ô điền đáp án">
-                <i class="fa-solid ${this.getExamLayoutMeta().icon} text-[#ffe27d]"></i>
-                <span class="hidden xl:inline">Bố cục</span>
-              </button>
-
-              <!-- Nút Quét QR Tạo App Điện Thoại (Android & iOS) -->
-              <button type="button" id="adminIosAppBtn" onclick="App.showIosAppModal()" class="hidden sm:inline-flex ui-btn-icon xl:w-auto xl:px-3 bg-[#ffe27d] hover:bg-amber-200 text-[#3d0709] text-xs font-extrabold shadow-xs xl:gap-1.5" title="Hiển thị mã QR để học sinh quét tạo App trên điện thoại Android & iOS">
-                <i class="fa-solid fa-qrcode"></i>
-                <span class="hidden xl:inline">App / QR</span>
-              </button>
-
-              <!-- Nút Giới Thiệu Web Thầy Chí -->
-              <button type="button" id="adminTeacherIntroBtn" onclick="App.showTeacherIntroModal()" class="hidden lg:inline-flex ui-btn-icon 2xl:w-auto 2xl:px-3 bg-white/10 hover:bg-white/20 text-[#ffe27d] text-xs font-bold border border-white/15 shadow-xs 2xl:gap-1.5" title="Giới thiệu & liên kết trang web Thầy Chí (Lớp Toán Anh Chí)">
-                <i class="fa-solid fa-graduation-cap text-[#ffe27d]"></i>
-                <span class="hidden 2xl:inline">Web Thầy Chí</span>
-              </button>
-
-              <!-- Chuyển nhanh Sáng/Tối & Bảng màu -->
-              <button type="button" id="adminQuickThemeBtn" onclick="App.cycleTheme()" class="hidden sm:inline-flex ui-btn-icon bg-white/10 hover:bg-white/20 text-[#fbf7ef] border border-white/15" title="Chuyển nhanh chế độ: Giấy vở / Dịu mắt / Tối">
-                <i class="fa-solid ${thMeta.icon} text-[#ffe27d]"></i>
-              </button>
-              <button type="button" id="adminThemeHeaderBtn" onclick="App.showThemeModal()" class="hidden md:inline-flex ui-btn-icon 2xl:w-auto 2xl:px-3 bg-white/10 hover:bg-white/20 text-[#fbf7ef] text-xs font-bold border border-white/15 2xl:gap-1.5" title="Tùy chỉnh Giấy vở/Tối, Bộ màu & Độ tương phản">
-                <span data-appearance-swatch-dot class="w-3.5 h-3.5 rounded-full border border-white/40 shrink-0" style="background:${swatchHex};"></span>
-                <span class="hidden 2xl:inline">Giao diện</span>
-              </button>
-
-              <div class="h-6 w-px bg-white/15 hidden sm:block"></div>
-
-              <button type="button" id="adminPreviewStudentHeaderBtn" onclick="App.toggleAdminStudentViewMode(true)" class="ui-btn h-9 px-2.5 sm:px-3 bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-400/50 text-xs font-extrabold shadow-xs shrink-0" title="Xem ngay giao diện Học sinh (Đề thi, BTVN, Bảng Sheet &amp; Cây Thư Mục) mà không cần đăng xuất">
-                <i class="fa-solid fa-eye text-[#ffe27d]"></i>
-                <span class="hidden sm:inline">Xem Như HS</span>
-                <span class="sm:hidden">HS</span>
-              </button>
-
-              <button type="button" id="adminProfileHeaderBtn" onclick="App.showAdminProfileModal()" class="ui-btn-icon lg:w-auto lg:px-3 bg-white/10 hover:bg-white/20 text-[#fbf7ef] text-xs font-bold border border-white/15 lg:gap-1.5 shrink-0" title="Hồ sơ giáo viên, đổi tên hiển thị & mật khẩu (${this.escapeHtmlAttr(u.fullName)})">
-                <i class="fa-solid fa-user-gear text-[#ffe27d]"></i>
-                <span class="hidden lg:inline max-w-[130px] truncate">${this.escapeHtmlAttr(u.fullName)}</span>
-              </button>
-              <button type="button" onclick="App.logout()" class="ui-btn h-9 px-2.5 sm:px-3 bg-white/10 hover:bg-rose-600 text-[#ffd9d2] hover:text-white border border-white/15 text-xs font-bold shrink-0" title="Đăng xuất khỏi hệ thống">
-                <i class="fa-solid fa-right-from-bracket"></i>
-                <span class="hidden md:inline">Đăng xuất</span>
-              </button>
             </div>
           </div>
+          <div class="nen-thanh-muc">${this.thanhMucHtml(dsMuc, tab, 'App.setAdminMainTab')}</div>
         </header>
 
-        <!-- Main Body -->
-        <main class="w-full max-w-[97%] mx-auto px-3.5 sm:px-6 pt-5 sm:pt-8 pb-20 sm:pb-12 flex-1 space-y-5 sm:space-y-6">
-          <!-- Thanh Điều Hướng Cổng Giáo Viên (Taskbar Không Tràn Nút Ở Mọi Độ Phân Giải) -->
-          <div class="bg-white rounded-2xl p-2 sm:p-2.5 border border-slate-200 shadow-sm">
-            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-              <nav class="grid grid-cols-2 sm:grid-cols-4 xl:flex xl:flex-nowrap items-stretch xl:items-center gap-1.5 w-full">
-                <button
-                  type="button"
-                  id="adminTabMainBtn"
-                  onclick="App.setAdminMainTab('main')"
-                  class="ui-btn h-10 px-2 2xl:px-3 min-w-0 xl:flex-1 ${this.state.adminMainTab === 'main' ? 'bg-indigo-600 text-white shadow-md shadow-indigo-200 ring-2 ring-indigo-500/25' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'}"
-                >
-                  <i class="fa-solid fa-chart-pie shrink-0"></i>
-                  <span class="truncate"><span class="hidden 2xl:inline">Tổng Quan &amp; </span>Sổ Điểm</span>
-                  <span class="px-1.5 py-0.5 rounded-full text-[10px] font-mono shrink-0 ${this.state.adminMainTab === 'main' ? 'bg-indigo-700 text-white' : 'bg-white text-slate-700 shadow-2xs'}">
-                    ${examsList.length}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  id="adminTabStudentsBtn"
-                  onclick="App.setAdminMainTab('students')"
-                  class="ui-btn h-10 px-2 2xl:px-3 min-w-0 xl:flex-1 ${this.state.adminMainTab === 'students' ? 'bg-indigo-600 text-white shadow-md shadow-indigo-200 ring-2 ring-indigo-500/25' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'}"
-                >
-                  <i class="fa-solid fa-users shrink-0"></i>
-                  <span class="truncate"><span class="hidden 2xl:inline">Quản Lý </span>Học Sinh</span>
-                  <span class="px-1.5 py-0.5 rounded-full text-[10px] font-mono shrink-0 ${this.state.adminMainTab === 'students' ? 'bg-indigo-700 text-white' : 'bg-white text-slate-700 shadow-2xs'}">
-                    ${this.state.students.length}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  id="adminTabExamsBtn"
-                  onclick="App.setAdminMainTab('exams')"
-                  class="ui-btn h-10 px-2 2xl:px-3 min-w-0 xl:flex-1 ${this.state.adminMainTab === 'exams' ? 'bg-indigo-600 text-white shadow-md shadow-indigo-200 ring-2 ring-indigo-500/25' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'}"
-                >
-                  <i class="fa-solid fa-file-lines shrink-0"></i>
-                  <span class="truncate"><span class="hidden 2xl:inline">Quản Lý </span>Đề Thi</span>
-                  <span class="px-1.5 py-0.5 rounded-full text-[10px] font-mono shrink-0 ${this.state.adminMainTab === 'exams' ? 'bg-indigo-700 text-white' : 'bg-white text-slate-700 shadow-2xs'}">
-                    ${this.state.exams.length}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  id="adminTabHomeworksBtn"
-                  onclick="App.setAdminMainTab('homeworks')"
-                  class="ui-btn h-10 px-2 2xl:px-2.5 min-w-0 xl:flex-1 ${this.state.adminMainTab === 'homeworks' ? 'bg-indigo-600 text-white shadow-md shadow-indigo-200 ring-2 ring-indigo-500/25' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'}"
-                >
-                  <i class="fa-solid fa-layer-group shrink-0"></i>
-                  <span class="truncate">BTVN &amp; CĐ</span>
-                  <span class="px-1.5 py-0.5 rounded-full text-[10px] font-mono shrink-0 ${this.state.adminMainTab === 'homeworks' ? 'bg-indigo-700 text-white' : 'bg-white text-slate-700 shadow-2xs'}">
-                    ${nonReadingCount}
-                  </span>
-                  ${pendingHwGradeCount > 0 ? `
-                    <span class="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-extrabold shrink-0 bg-amber-500 text-white" title="${pendingHwGradeCount} bài tập về nhà chờ chấm">
-                      ${pendingHwGradeCount}
-                    </span>
-                  ` : ''}
-                </button>
-
-                <button
-                  type="button"
-                  id="adminTabReadingsBtn"
-                  onclick="App.setAdminMainTab('readings')"
-                  class="ui-btn h-10 px-2 2xl:px-2.5 min-w-0 xl:flex-1 ${this.state.adminMainTab === 'readings' ? 'bg-teal-700 text-white shadow-md shadow-teal-200 ring-2 ring-teal-500/25' : 'bg-teal-50 hover:bg-teal-100 text-teal-900 border border-teal-200'}"
-                  title="Tài liệu tự đọc tách riêng khỏi Chuyên đề (nơi Giáo viên gửi thêm tài liệu đọc thêm cho HS)"
-                >
-                  <i class="fa-solid fa-book-bookmark shrink-0"></i>
-                  <span class="truncate">Tài Liệu</span>
-                  <span class="px-1.5 py-0.5 rounded-full text-[10px] font-mono shrink-0 ${this.state.adminMainTab === 'readings' ? 'bg-teal-900 text-white' : 'bg-white text-teal-800 shadow-2xs'}">
-                    ${adminReadings.length}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  id="adminTabChibankBtn"
-                  onclick="App.setAdminMainTab('chibank')"
-                  class="ui-btn h-10 px-2 2xl:px-2.5 min-w-0 xl:flex-1 ${this.state.adminMainTab === 'chibank' ? 'bg-[#0a5149] text-white shadow-md shadow-teal-200 ring-2 ring-teal-600/30' : 'bg-emerald-50 hover:bg-emerald-100 text-[#0a5149] border border-emerald-200'}"
-                  title="Ngân hàng câu hỏi Chi-Bank: duyệt câu hỏi Toán 6–12, chọn câu vào giỏ soạn đề, xuất .tex và đẩy thẳng lên Đề thi"
-                >
-                  <i class="fa-solid fa-database shrink-0"></i>
-                  <span class="truncate">Chi-Bank</span>
-                </button>
-
-                <button
-                  type="button"
-                  id="adminTabRewardsBtn"
-                  onclick="App.setAdminMainTab('rewards')"
-                  class="ui-btn h-10 px-2 2xl:px-3 min-w-0 xl:flex-1 ${this.state.adminMainTab === 'rewards' ? 'bg-amber-500 text-white shadow-md shadow-amber-200 ring-2 ring-amber-400/30' : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200'}"
-                >
-                  <i class="fa-solid fa-gift shrink-0"></i>
-                  <span class="truncate"><span class="hidden 2xl:inline">Tích Điểm &amp; </span>Đổi Thưởng</span>
-                  ${pendingRedemptions > 0 ? `
-                    <span class="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-extrabold shrink-0 bg-red-600 text-white">
-                      ${pendingRedemptions}
-                    </span>
-                  ` : ''}
-                </button>
-
-                <button
-                  type="button"
-                  id="adminTabSettingsBtn"
-                  onclick="App.setAdminMainTab('settings')"
-                  class="ui-btn h-10 px-2 2xl:px-3 min-w-0 xl:flex-1 ${this.state.adminMainTab === 'settings' ? 'bg-indigo-600 text-white shadow-md shadow-indigo-200 ring-2 ring-indigo-500/25' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'}"
-                >
-                  <i class="fa-solid fa-sliders shrink-0"></i>
-                  <span class="truncate">Cài Đặt<span class="hidden 2xl:inline"> &amp; Bảo Mật</span></span>
-                </button>
-
-                <button
-                  type="button"
-                  id="adminTabPreviewStudentBtn"
-                  onclick="App.toggleAdminStudentViewMode(true)"
-                  class="col-span-2 sm:col-span-2 xl:col-span-1 ui-btn h-10 px-2 2xl:px-3 min-w-0 xl:flex-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-extrabold"
-                  title="Chuyển sang xem giao diện Học sinh mà không cần thoát tài khoản Giáo viên"
-                >
-                  <i class="fa-solid fa-user-graduate shrink-0 text-emerald-700"></i>
-                  <span class="truncate">Xem Như HS</span>
-                </button>
-              </nav>
-            </div>
-
-            <div class="mt-2.5 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs">
-              <div class="flex items-center space-x-2 text-slate-600 font-medium">
-                <i class="fa-solid fa-circle-info text-indigo-500 text-xs"></i>
-                <span>
-                  ${this.state.adminMainTab === 'main' ? 'Theo dõi thống kê toàn hệ thống, sổ điểm tổng hợp qua các đợt kiểm tra và nhật ký nộp bài chi tiết.' : ''}
-                  ${this.state.adminMainTab === 'students' ? 'Quản lý hồ sơ học sinh, nhóm lớp (12A 2K9, 11A 2K10...), xếp khối (Khối 6 – 12), cấp tài khoản mới và đồng bộ mật khẩu.' : ''}
-                  ${this.state.adminMainTab === 'exams' ? 'Quản lý đề thi theo Khối 6 – 12 và theo từng nhóm lớp, tải lên file PDF đề thi, đáp án và phân quyền dự thi.' : ''}
-                  ${this.state.adminMainTab === 'homeworks' ? 'Giao Bài Tập Về Nhà theo nhóm lớp và quản lý kho Chuyên Đề / Phiếu Bài Tập theo lộ trình (Bảng Sheet & Cây Thư Mục).' : ''}
-                  ${this.state.adminMainTab === 'readings' ? 'Thư viện Tài Liệu Tự Đọc tách riêng: nơi Giáo viên gửi thêm sổ tay công thức, tài liệu đọc thêm và bài giảng bổ sung cho học sinh.' : ''}
-                  ${this.state.adminMainTab === 'chibank' ? 'Ngân hàng câu hỏi Chi-Bank (Toán 6 – 12): lọc cây chương trình, nhặt câu vào giỏ soạn đề, xem trước, xuất .tex hoặc đẩy trực tiếp thành Đề thi tương tác.' : ''}
-                  ${this.state.adminMainTab === 'rewards' ? 'Duyệt trao phần thưởng, quản lý kho quà đổi điểm và cộng điểm khuyến khích cho học sinh.' : ''}
-                  ${this.state.adminMainTab === 'settings' ? 'Cập nhật hồ sơ & mật khẩu Giáo viên, phân quyền xem điểm và quản trị dữ liệu.' : ''}
-                </span>
-              </div>
-              <div class="text-[11px] text-slate-400 hidden lg:block">
-                Hệ thống Khảo thí Toán 6 – 12
-              </div>
-            </div>
-          </div>
-
-          ${this.state.adminMainTab === 'rewards' ? this.renderAdminRewardsSectionHtml() : ''}
-          ${this.state.adminMainTab === 'readings' ? this.renderReadingLibrarySectionHtml('admin') : ''}
-          ${this.state.adminMainTab === 'chibank' ? `
-            <section id="adminChiBankSection" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <main class="w-full max-w-[1600px] mx-auto px-3 sm:px-5 pt-4 sm:pt-5 pb-8 flex-1 space-y-4">
+          ${tab === 'rewards' ? this.renderAdminRewardsSectionHtml() : ''}
+          ${tab === 'readings' ? this.renderReadingLibrarySectionHtml('admin') : ''}
+          ${tab === 'chibank' ? `
+            <section id="adminChiBankSection">
               <div id="chiBankMountHost" class="min-h-[600px]"></div>
             </section>
           ` : ''}
+          ${tab === 'noidung' ? '<div id="noiDungMountHost" class="min-h-[500px]"></div>' : ''}
 
-          ${this.state.adminMainTab === 'students' ? `
-          <!-- Section 1: Quản Lý Học Sinh -->
-          <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden" id="sectionStudentManagement">
-            <div class="p-5 sm:p-6 border-b border-slate-100 flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-gradient-to-r from-slate-50 via-white to-indigo-50/30">
-              <div>
-                <h3 class="text-lg font-bold text-slate-900 flex items-center">
-                  <i class="fa-solid fa-users text-indigo-600 mr-2"></i>
-                  Quản Lý Học Sinh (${this.state.students.length})
-                </h3>
-                <p class="text-xs text-slate-500 mt-0.5">Xếp khối học sinh (Khối 6 – 12), quản lý hồ sơ, liên hệ phụ huynh, tài khoản đăng nhập và lịch sử thi</p>
-              </div>
-              <div class="grid grid-cols-1 xs:grid-cols-2 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2">
-                <button type="button" id="openClassGroupsModalBtn" onclick="App.showClassGroupsModal()" class="ui-btn bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 shadow-2xs">
-                  <i class="fa-solid fa-people-roof shrink-0"></i><span>Nhóm Lớp (${allClasses.length})</span>
-                </button>
-                <button type="button" id="openBulkMoveClassBtn" onclick="App.showBulkMoveClassModal()" class="ui-btn bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 shadow-2xs">
-                  <i class="fa-solid fa-right-left shrink-0"></i><span>Chuyển Nhóm Lớp</span>
-                </button>
-                <button type="button" id="openBulkGradeModalBtn" onclick="App.showBulkGradeModal()" class="ui-btn bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 shadow-2xs">
-                  <i class="fa-solid fa-layer-group shrink-0"></i><span>Xếp Khối HS</span>
-                </button>
-                <button type="button" id="openBulkPasswordBtn" onclick="App.openBulkPasswordModal()" class="ui-btn bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 shadow-2xs">
-                  <i class="fa-solid fa-key shrink-0"></i><span>Cấp mật khẩu hàng loạt</span>
-                </button>
-                <button type="button" onclick="App.showAddStudentModal()" class="ui-btn bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm">
-                  <i class="fa-solid fa-user-plus shrink-0"></i><span>Thêm Học Sinh</span>
-                </button>
-              </div>
-            </div>
-
-            <!-- KPI Banner 4 Cards (Tham khảo quan-ly-hoc-sinh-thu-chi & quan-li-ban-hang) -->
-            <div class="p-6 pb-2 grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-              <div class="bg-indigo-50/60 p-4 rounded-2xl border border-indigo-100/80 flex items-center justify-between">
-                <div>
-                  <div class="text-[11px] font-bold text-indigo-700 uppercase tracking-wider">Sĩ số học sinh</div>
-                  <div class="text-2xl font-extrabold text-indigo-950 mt-1 font-mono">${this.state.students.length} <span class="text-xs font-normal text-slate-500">HS</span></div>
-                </div>
-                <div class="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center">
-                  <i class="fa-solid fa-users text-lg"></i>
-                </div>
-              </div>
-
-              <div class="bg-emerald-50/60 p-4 rounded-2xl border border-emerald-100/80 flex items-center justify-between">
-                <div>
-                  <div class="text-[11px] font-bold text-emerald-700 uppercase tracking-wider">Đang hoạt động</div>
-                  <div class="text-2xl font-extrabold text-emerald-950 mt-1 font-mono">${this.state.students.filter(s => s.status === 'active').length} <span class="text-xs font-normal text-slate-500">tài khoản</span></div>
-                </div>
-                <div class="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                  <i class="fa-solid fa-circle-check text-lg"></i>
-                </div>
-              </div>
-
-              <div class="bg-blue-50/60 p-4 rounded-2xl border border-blue-100/80 flex items-center justify-between">
-                <div>
-                  <div class="text-[11px] font-bold text-blue-700 uppercase tracking-wider">Đã tham gia thi</div>
-                  <div class="text-2xl font-extrabold text-blue-950 mt-1 font-mono">${new Set(this.state.submissions.map(s => s.studentId)).size} <span class="text-xs font-normal text-slate-500">HS</span></div>
-                </div>
-                <div class="w-10 h-10 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center">
-                  <i class="fa-solid fa-graduation-cap text-lg"></i>
-                </div>
-              </div>
-
-              <div class="bg-amber-50/60 p-4 rounded-2xl border border-amber-100/80 flex items-center justify-between">
-                <div>
-                  <div class="text-[11px] font-bold text-amber-700 uppercase tracking-wider">Phân bổ khối &amp; lớp</div>
-                  <div class="text-2xl font-extrabold text-amber-950 mt-1 font-mono">${activeStudentGrades.length} <span class="text-xs font-normal text-slate-500">khối</span> • ${allClasses.length} <span class="text-xs font-normal text-slate-500">lớp</span></div>
-                </div>
-                <div class="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
-                  <i class="fa-solid fa-school text-lg"></i>
-                </div>
-              </div>
-            </div>
-
-            <!-- Thanh Phân Khối 6 – 12 Cho Học Sinh -->
-            <div class="px-6 pt-3 pb-2.5 border-y border-slate-100 bg-slate-50/70">
+          ${tab === 'students' ? `
+          <section class="khung-muc bg-white rounded-2xl border border-slate-200 shadow-sm" id="sectionStudentManagement">
+            ${this.dauMucHtml({
+              icon: 'fa-users', ten: 'Học sinh', dem: this.state.students.length,
+              moTa: `${dangHoatDong} tài khoản đang mở · ${daThi} em đã nộp bài · ${activeStudentGrades.length} khối · ${allClasses.length} nhóm lớp`,
+              phai: `
+                <button type="button" id="openClassGroupsModalBtn" onclick="App.showClassGroupsModal()" class="ui-btn ui-btn-secondary"><i class="fa-solid fa-people-roof"></i><span>Nhóm lớp</span></button>
+                ${this.menuThaHtml({
+                  nut: '<i class="fa-solid fa-list-check"></i><span>Làm hàng loạt</span><i class="fa-solid fa-chevron-down text-[10px] opacity-70"></i>',
+                  muc: [
+                    { icon: 'fa-right-left', chu: 'Chuyển nhóm lớp', id: 'openBulkMoveClassBtn', lam: 'App.showBulkMoveClassModal()' },
+                    { icon: 'fa-layer-group', chu: 'Xếp khối', id: 'openBulkGradeModalBtn', lam: 'App.showBulkGradeModal()' },
+                    { icon: 'fa-key', chu: 'Cấp mật khẩu', id: 'openBulkPasswordBtn', lam: 'App.openBulkPasswordModal()' }
+                  ]
+                })}
+                <button type="button" onclick="App.showAddStudentModal()" class="ui-btn ui-btn-primary"><i class="fa-solid fa-user-plus"></i><span>Thêm học sinh</span></button>`
+            })}
+            <div class="thanh-loc">
               ${this.renderExamGradePillsHtml(this.state.students, this.state.studentGradeFilter, 'App.onStudentFilterInput')}
-            </div>
-
-            <!-- Smart Search & Filter Toolbar (Tham khảo 2 web) -->
-            <div class="p-6 pt-3 pb-3 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-              <div class="flex-1 relative">
-                <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-3 text-slate-400 text-xs"></i>
-                <input
-                  id="studentSearchInput"
-                  type="text"
-                  oninput="App.onStudentFilterInput('query', this.value)"
-                  placeholder="Tìm nhanh theo tên, mã HS, khối, lớp, số điện thoại, phụ huynh..."
-                  value="${this.state.studentSearchQuery || ''}"
-                  class="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:bg-white focus:border-indigo-500 outline-none transition"
-                />
-              </div>
-
-              <div class="flex flex-wrap items-center gap-2">
-                <!-- Bộ lọc theo lớp -->
-                <div class="flex items-center bg-slate-50 rounded-xl px-3 py-1.5 border border-slate-200 text-xs">
-                  <span class="text-slate-400 mr-1.5 font-medium">Lớp:</span>
-                  <select onchange="App.onStudentFilterInput('class', this.value)" class="bg-transparent font-bold text-slate-700 outline-none cursor-pointer">
-                    <option value="ALL" ${(!this.state.studentClassFilter || this.state.studentClassFilter === 'ALL') ? 'selected' : ''}>Tất cả các lớp</option>
-                    ${allClasses.map(c => `
-                      <option value="${this.escapeHtmlAttr(c)}" ${this.isSameClassName(this.state.studentClassFilter, c) ? 'selected' : ''}>Lớp ${this.escapeHtmlAttr(c)}</option>
-                    `).join('')}
-                  </select>
+              <div class="flex flex-col md:flex-row md:items-center gap-2">
+                <div class="o-tim">
+                  <i class="fa-solid fa-magnifying-glass"></i>
+                  <input id="studentSearchInput" type="text" oninput="App.onStudentFilterInput('query', this.value)" placeholder="Tìm tên, mã, lớp, số điện thoại" aria-label="Tìm học sinh" value="${this.escapeHtmlAttr(this.state.studentSearchQuery || '')}" />
                 </div>
-
-                <!-- Bộ lọc theo trạng thái -->
-                <div class="flex items-center bg-slate-50 rounded-xl px-3 py-1.5 border border-slate-200 text-xs">
-                  <span class="text-slate-400 mr-1.5 font-medium">Trạng thái:</span>
-                  <select onchange="App.onStudentFilterInput('status', this.value)" class="bg-transparent font-bold text-slate-700 outline-none cursor-pointer">
-                    <option value="ALL" ${(!this.state.studentStatusFilter || this.state.studentStatusFilter === 'ALL') ? 'selected' : ''}>Tất cả</option>
+                <div class="flex flex-wrap items-center gap-2">
+                  <select onchange="App.onStudentFilterInput('class', this.value)" class="o-chon" aria-label="Lọc theo lớp">
+                    <option value="ALL" ${(!this.state.studentClassFilter || this.state.studentClassFilter === 'ALL') ? 'selected' : ''}>Tất cả lớp</option>
+                    ${allClasses.map(c => `<option value="${this.escapeHtmlAttr(c)}" ${this.isSameClassName(this.state.studentClassFilter, c) ? 'selected' : ''}>Lớp ${this.escapeHtmlAttr(c)}</option>`).join('')}
+                  </select>
+                  <select onchange="App.onStudentFilterInput('status', this.value)" class="o-chon" aria-label="Lọc theo trạng thái">
+                    <option value="ALL" ${(!this.state.studentStatusFilter || this.state.studentStatusFilter === 'ALL') ? 'selected' : ''}>Mọi trạng thái</option>
                     <option value="active" ${this.state.studentStatusFilter === 'active' ? 'selected' : ''}>Đang hoạt động</option>
                     <option value="locked" ${this.state.studentStatusFilter === 'locked' ? 'selected' : ''}>Đã khóa</option>
                   </select>
+                  ${this.nutDatLaiHtml('App.resetStudentFilter()', Boolean(locHs))}
                 </div>
-
-                ${(this.state.studentSearchQuery || (this.state.studentGradeFilter && this.state.studentGradeFilter !== 'ALL') || (this.state.studentClassFilter && this.state.studentClassFilter !== 'ALL') || (this.state.studentStatusFilter && this.state.studentStatusFilter !== 'ALL')) ? `
-                  <button onclick="App.resetStudentFilter()" class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer" title="Đặt lại bộ lọc">
-                    <i class="fa-solid fa-rotate-left"></i><span>Đặt lại</span>
-                  </button>
-                ` : ''}
               </div>
             </div>
-
-            <!-- Table Container -->
             <div id="adminStudentTableContainer" class="overflow-x-auto">
               ${this.renderStudentTableHtml()}
             </div>
           </section>
           ` : ''}
 
-          ${this.state.adminMainTab === 'exams' ? `
-          <!-- Section 2: Quản Lý Đề Thi -->
-          <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div class="p-5 sm:p-6 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-gradient-to-r from-slate-50 via-white to-indigo-50/30">
-              <div>
-                <h3 class="text-lg font-bold text-slate-900 flex items-center">
-                  <i class="fa-solid fa-file-lines text-indigo-600 mr-2"></i>
-                  Quản Lý Đề Thi &amp; Phân Quyền (${this.state.exams.length})
-                </h3>
-                <p class="text-xs text-slate-500 mt-0.5">Phân chia Khối 6 – 12 &amp; Phân loại (GK1, CK1, GK2, CK2, Đề thi vào 10, Thi thử THPT QG) • Bấm vào đề thi để cấu hình &amp; phân quyền</p>
-              </div>
-              <div class="flex flex-wrap items-center gap-2">
-                <button type="button" id="quickToggleWarnExitExamsBtn" onclick="App.toggleSetting('warnOnExitExam')" class="ui-btn ${this.isExamExitWarningEnabled() ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200' : 'bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-200'}" title="Bật/Tắt cảnh báo khi học sinh dùng điện thoại thoát ra ngoài lúc đang thi">
-                  <i class="fa-solid ${this.isExamExitWarningEnabled() ? 'fa-shield-halved text-rose-600' : 'fa-shield text-slate-400'}"></i>
-                  <span>Cảnh báo thoát App: ${this.isExamExitWarningEnabled() ? 'BẬT' : 'TẮT'}</span>
-                </button>
-                <button type="button" onclick="App.showCreateExamModal()" class="ui-btn bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm px-4">
-                  <i class="fa-solid fa-cloud-arrow-up"></i><span>Thêm Đề Thi Mới</span>
-                </button>
-              </div>
-            </div>
-
-            <!-- Thanh Phân Khối 6-12, Phân Loại Đề & Tìm Kiếm -->
-            <div class="p-5 sm:p-6 pt-4 pb-4 border-b border-slate-100 bg-slate-50/70 space-y-2.5">
+          ${tab === 'exams' ? `
+          <section class="khung-muc bg-white rounded-2xl border border-slate-200 shadow-sm">
+            ${this.dauMucHtml({
+              icon: 'fa-file-lines', ten: 'Đề thi', dem: this.state.exams.length,
+              moTa: 'Bấm vào tên đề để sửa thông tin và chọn ai được thi.',
+              phai: '<button type="button" onclick="App.showCreateExamModal()" class="ui-btn ui-btn-primary"><i class="fa-solid fa-plus"></i><span>Thêm đề thi</span></button>'
+            })}
+            <div class="thanh-loc">
               ${this.renderExamGradePillsHtml(this.state.exams, this.state.examGradeFilter, 'App.onExamFilterInput')}
               ${this.renderExamCategoryPillsHtml(this.state.exams, this.state.examGradeFilter, this.state.examCategoryFilter, 'App.onExamFilterInput')}
-
-              <!-- Ô tìm kiếm + Lọc trạng thái -->
-              <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-                <div class="flex-1 relative">
-                  <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-2.5 text-slate-400 text-xs"></i>
-                  <input
-                    id="adminExamSearchInput"
-                    type="text"
-                    oninput="App.onExamFilterInput('query', this.value)"
-                    placeholder="Tìm tên đề thi, phân loại (GK1, CK1, GK2, CK2, Vào 10, THPT QG), tên file PDF đề/đáp án, đợt thi, mã đề..."
-                    value="${this.state.examSearchQuery || ''}"
-                    class="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium focus:border-indigo-500 outline-none transition"
-                  />
+              <div class="flex flex-col sm:flex-row sm:items-center gap-2">
+                <div class="o-tim">
+                  <i class="fa-solid fa-magnifying-glass"></i>
+                  <input id="adminExamSearchInput" type="text" oninput="App.onExamFilterInput('query', this.value)" placeholder="Tìm tên đề, loại đề, mã đề, tên tệp" aria-label="Tìm đề thi" value="${this.escapeHtmlAttr(this.state.examSearchQuery || '')}" />
                 </div>
-                <select onchange="App.onExamFilterInput('status', this.value)" class="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 outline-none focus:border-indigo-500 cursor-pointer">
-                  <option value="ALL" ${(!this.state.examStatusFilter || this.state.examStatusFilter === 'ALL') ? 'selected' : ''}>Tất cả trạng thái</option>
-                  <option value="active" ${this.state.examStatusFilter === 'active' ? 'selected' : ''}>Đang mở thi</option>
-                  <option value="inactive" ${this.state.examStatusFilter === 'inactive' ? 'selected' : ''}>Đã đóng</option>
-                </select>
-                <button onclick="App.resetExamFilter()" class="px-3.5 py-2 bg-slate-200/80 hover:bg-slate-300 text-slate-700 rounded-xl text-xs font-bold transition inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0">
-                  <i class="fa-solid fa-rotate-left"></i><span>Đặt lại</span>
-                </button>
+                <div class="flex items-center gap-2">
+                  <select onchange="App.onExamFilterInput('status', this.value)" class="o-chon" aria-label="Lọc theo trạng thái">
+                    <option value="ALL" ${(!this.state.examStatusFilter || this.state.examStatusFilter === 'ALL') ? 'selected' : ''}>Mọi trạng thái</option>
+                    <option value="active" ${this.state.examStatusFilter === 'active' ? 'selected' : ''}>Đang mở</option>
+                    <option value="inactive" ${this.state.examStatusFilter === 'inactive' ? 'selected' : ''}>Đã đóng</option>
+                  </select>
+                  ${this.nutDatLaiHtml('App.resetExamFilter()', Boolean(locDe))}
+                </div>
               </div>
             </div>
-
-            <!-- Danh sách Đề thi chia 2 cột -->
-            <div id="adminExamListContainer" class="p-5 sm:p-6">
+            <div id="adminExamListContainer" class="p-4 sm:p-5">
               ${this.renderAdminExamGridHtml()}
             </div>
           </section>
           ` : ''}
 
-          ${this.state.adminMainTab === 'homeworks' ? `
-          <!-- Section 3: Giao Bài Tập Về Nhà & Kho Phiếu Lộ Trình Theo Nhóm Lớp -->
-          <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div class="p-5 sm:p-6 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-gradient-to-r from-slate-50 via-white to-indigo-50/30">
-              <div>
-                <h3 class="text-lg font-bold text-slate-900 flex flex-wrap items-center gap-2">
-                  <span><i class="fa-solid fa-layer-group text-indigo-600 mr-2"></i>Bài Tập Về Nhà &amp; Chuyên Đề (${this.getMergedWorksheets({ includeEmptySlots: false }).length} sẵn sàng / ${this.getMergedWorksheets({ includeEmptySlots: true }).length} mục)</span>
-                  ${pendingHwGradeCount > 0 ? `<span class="px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-amber-100 text-amber-800 border border-amber-200">${pendingHwGradeCount} bài chờ chấm</span>` : ''}
-                </h3>
-                <p class="text-xs text-slate-500 mt-0.5">Xem theo Bảng Google Sheet hoặc Cây Thư Mục, tải lên hàng loạt phiếu Chuyên đề PDF, đồng bộ GG Sheet và giao BTVN theo nhóm lớp</p>
+          ${tab === 'homeworks' ? `
+          <section class="khung-muc bg-white rounded-2xl border border-slate-200 shadow-sm">
+            ${this.dauMucHtml({
+              icon: 'fa-layer-group', ten: 'Bài tập về nhà và chuyên đề',
+              moTa: `${phieuSan} trên ${tongPhieu} mục đã có tệp${pendingHwGradeCount > 0 ? ` · <strong class="text-rose-700">${pendingHwGradeCount} bài chờ chấm</strong>` : ''}`,
+              phai: `
+                ${this.menuThaHtml({
+                  nut: '<i class="fa-solid fa-file-import"></i><span>Nhập nhiều phiếu</span><i class="fa-solid fa-chevron-down text-[10px] opacity-70"></i>',
+                  muc: [
+                    { icon: 'fa-table', chu: 'Đồng bộ từ Google Sheet', id: 'openGoogleSheetSyncBtn', lam: 'App.showGoogleSheetSyncModal()' },
+                    { icon: 'fa-layer-group', chu: 'Tải lên nhiều tệp phiếu', id: 'openBatchWorksheetBtn', lam: 'App.showBatchWorksheetModal()' }
+                  ]
+                })}
+                <button type="button" onclick="App.showAddHomeworkModal({ itemKind: 'document' })" class="ui-btn ui-btn-secondary"><i class="fa-solid fa-folder-plus"></i><span>Thêm chuyên đề</span></button>
+                <button type="button" id="openAssignHwModalBtn" onclick="App.showAddHomeworkModal({ itemKind: 'homework' })" class="ui-btn ui-btn-primary"><i class="fa-solid fa-paper-plane"></i><span>Giao bài tập</span></button>`
+            })}
+            <div class="thanh-loc">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="nhom-nut" role="group" aria-label="Loại bài">
+                  ${[['ALL', 'Tất cả', tongPhieu], ['homework', 'Bài tập về nhà', hwOnlyCount], ['document', 'Chuyên đề', tongPhieu - hwOnlyCount]]
+                    .map(([k, chu, dem]) => `<button type="button" onclick="App.onHwFilterInput('kind', '${k}')" class="${(this.state.hwKindFilter || 'ALL') === k ? 'dang-chon' : ''}">${chu}${this.demHtml(dem)}</button>`).join('')}
+                </div>
+                <select onchange="App.onHwFilterInput('class', this.value)" class="o-chon" aria-label="Lọc theo nhóm lớp">
+                  <option value="ALL" ${(!this.state.hwClassFilter || this.state.hwClassFilter === 'ALL') ? 'selected' : ''}>Tất cả nhóm lớp</option>
+                  ${allClasses.map(c => `<option value="${this.escapeHtmlAttr(c)}" ${this.isSameClassName(this.state.hwClassFilter, c) ? 'selected' : ''}>Lớp ${this.escapeHtmlAttr(c)}</option>`).join('')}
+                </select>
               </div>
-              <div class="flex flex-wrap items-center gap-2">
-                <button type="button" onclick="App.showClassGroupsModal()" class="px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 cursor-pointer">
-                  <i class="fa-solid fa-people-roof"></i><span>Nhóm Lớp (${allClasses.length})</span>
-                </button>
-                <button type="button" id="openGoogleSheetSyncBtn" onclick="App.showGoogleSheetSyncModal()" class="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 cursor-pointer">
-                  <i class="fa-solid fa-table"></i><span>Đồng Bộ GG Sheet</span>
-                </button>
-                <button type="button" id="openBatchWorksheetBtn" onclick="App.showBatchWorksheetModal()" class="px-3 py-2 bg-[#137333] hover:bg-[#0d5a28] text-white rounded-xl text-xs font-bold shadow-xs transition inline-flex items-center gap-1.5 cursor-pointer">
-                  <i class="fa-solid fa-layer-group"></i><span>Tải Hàng Loạt Phiếu</span>
-                </button>
-                <button type="button" onclick="App.showAddHomeworkModal({ itemKind: 'document' })" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 cursor-pointer">
-                  <i class="fa-solid fa-folder-plus text-indigo-600"></i><span>Thêm Chuyên Đề</span>
-                </button>
-                <button type="button" onclick="App.setAdminMainTab('readings')" class="px-3 py-2 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 cursor-pointer">
-                  <i class="fa-solid fa-book-bookmark text-teal-700"></i><span>Tài Liệu Tự Đọc (${adminReadings.length})</span>
-                </button>
-                <button type="button" id="openAssignHwModalBtn" onclick="App.showAddHomeworkModal({ itemKind: 'homework' })" class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm transition inline-flex items-center gap-1.5 cursor-pointer">
-                  <i class="fa-solid fa-paper-plane"></i><span>Giao BTVN</span>
-                </button>
-              </div>
-            </div>
-
-            <!-- Thanh Phân Khối 6 – 12, Lọc Loại (BTVN / Chuyên đề), Lọc Nhóm Lớp & Tìm Kiếm -->
-            <div class="p-5 sm:p-6 pt-4 pb-4 border-b border-slate-100 bg-slate-50/70 space-y-2.5">
               ${this.renderCurriculumGradeAccessBarHtml('admin')}
-
-              <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70">
-                <div class="inline-flex flex-wrap items-center gap-1.5">
-                  <button type="button" onclick="App.onHwFilterInput('kind', 'ALL')" class="px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${(!this.state.hwKindFilter || this.state.hwKindFilter === 'ALL') ? 'bg-indigo-600 text-white shadow-xs' : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'}">
-                    Tất cả (${this.getMergedWorksheets({ includeEmptySlots: true }).length})
-                  </button>
-                  <button type="button" onclick="App.onHwFilterInput('kind', 'homework')" class="px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 ${this.state.hwKindFilter === 'homework' ? 'bg-emerald-600 text-white shadow-xs' : 'bg-white text-emerald-800 border border-emerald-200 hover:bg-emerald-50'}">
-                    <i class="fa-solid fa-pen-to-square"></i><span>Bài tập về nhà (${hwOnlyCount})</span>
-                  </button>
-                  <button type="button" onclick="App.onHwFilterInput('kind', 'document')" class="px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 ${this.state.hwKindFilter === 'document' ? 'bg-blue-600 text-white shadow-xs' : 'bg-white text-blue-800 border border-blue-200 hover:bg-blue-50'}">
-                    <i class="fa-solid fa-folder-tree"></i><span>Chuyên đề &amp; Lộ trình PDF (${this.getMergedWorksheets({ includeEmptySlots: true }).length - hwOnlyCount})</span>
-                  </button>
+              <div class="flex items-center gap-2">
+                <div class="o-tim">
+                  <i class="fa-solid fa-magnifying-glass"></i>
+                  <input id="adminHwSearchInput" type="text" oninput="App.onHwFilterInput('query', this.value)" placeholder="Tìm chương, bài, dạng, tên tệp" aria-label="Tìm bài tập, chuyên đề" value="${this.escapeHtmlAttr(this.state.hwSearchQuery || '')}" />
                 </div>
-
-                <div class="flex items-center bg-white rounded-xl px-3 py-1.5 border border-slate-200 text-xs">
-                  <span class="text-slate-400 mr-1.5 font-medium"><i class="fa-solid fa-people-roof mr-1 text-indigo-500"></i>Nhóm lớp:</span>
-                  <select onchange="App.onHwFilterInput('class', this.value)" class="bg-transparent font-bold text-slate-700 outline-none cursor-pointer">
-                    <option value="ALL" ${(!this.state.hwClassFilter || this.state.hwClassFilter === 'ALL') ? 'selected' : ''}>Tất cả nhóm lớp</option>
-                    ${allClasses.map(c => `
-                      <option value="${this.escapeHtmlAttr(c)}" ${this.isSameClassName(this.state.hwClassFilter, c) ? 'selected' : ''}>Lớp ${this.escapeHtmlAttr(c)}</option>
-                    `).join('')}
-                  </select>
-                </div>
-              </div>
-
-              <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
-                <div class="flex-1 relative">
-                  <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-2.5 text-slate-400 text-xs"></i>
-                  <input
-                    id="adminHwSearchInput"
-                    type="text"
-                    oninput="App.onHwFilterInput('query', this.value)"
-                    placeholder="Tìm tên Chương, Bài học, Phân dạng (Dạng 01, Oxyz...), BTVN, nhóm lớp, tên file PDF..."
-                    value="${this.state.hwSearchQuery || ''}"
-                    class="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium focus:border-indigo-500 outline-none transition"
-                  />
-                </div>
-                <button onclick="App.resetHwFilter()" class="px-3.5 py-2 bg-slate-200/80 hover:bg-slate-300 text-slate-700 rounded-xl text-xs font-bold transition inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0">
-                  <i class="fa-solid fa-rotate-left"></i><span>Đặt lại</span>
-                </button>
+                ${this.nutDatLaiHtml('App.resetHwFilter()', Boolean(locPhieu))}
               </div>
             </div>
-
-            <div id="adminHwListContainer" class="p-4 sm:p-6">
+            <div id="adminHwListContainer" class="p-3 sm:p-5">
               ${this.renderAdminHwExplorerHtml()}
             </div>
           </section>
           ` : ''}
 
-          ${this.state.adminMainTab === 'settings' ? `
-          <!-- Section 4: Cài Đặt & Bảo Mật -->
-          <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div class="p-5 sm:p-6 border-b border-slate-100 flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-gradient-to-r from-slate-50 via-white to-indigo-50/30">
-              <div>
-                <h3 class="text-lg font-bold text-slate-900 flex items-center">
-                  <i class="fa-solid fa-sliders text-indigo-600 mr-2"></i>
-                  Cài Đặt &amp; Bảo Mật Hệ Thống
-                </h3>
-                <p class="text-xs text-slate-500 mt-0.5">Quản lý tài khoản Giáo viên (tên hiển thị, mật khẩu), quyền xem điểm học sinh và dữ liệu</p>
-              </div>
-              <div class="flex items-center space-x-2 text-xs text-indigo-700 font-semibold bg-indigo-50 px-3 py-1.5 rounded-xl border border-indigo-100">
-                <i class="fa-solid fa-shield-halved text-indigo-600"></i>
-                <span>Đồng bộ bảo mật toàn hệ thống</span>
-              </div>
-            </div>
+          ${tab === 'settings' ? this.renderAdminSettingsHtml(u) : ''}
 
-            <div class="p-5 sm:p-6 space-y-6">
-
-            <!-- Khối Tài Khoản Giáo Viên: Đổi Tên & Đổi Mật Khẩu -->
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 pb-6 border-b border-slate-200">
-              <!-- Card A: Đổi Tên Hiển Thị & Tài Khoản Đăng Nhập -->
-              <form onsubmit="event.preventDefault(); App.handleAdminProfileSave();" class="p-5 rounded-2xl border border-slate-200 bg-slate-50/50 flex flex-col justify-between space-y-4">
-                <div class="space-y-3.5">
-                  <div class="flex items-center justify-between">
-                    <div class="flex items-center space-x-2.5">
-                      <div class="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs">
-                        <i class="fa-solid fa-user-tie text-sm"></i>
-                      </div>
-                      <div>
-                        <h4 class="text-sm font-extrabold text-slate-900">Hồ Sơ Giáo Viên &amp; Tên Hiển Thị</h4>
-                        <p class="text-[11px] text-slate-500">Cập nhật họ tên hiển thị trên cổng</p>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label class="block text-xs font-bold text-slate-700 mb-1">Tên hiển thị của Giáo viên *</label>
-                      <input type="text" id="inlineAdminFullName" required value="${(this.state.admin && this.state.admin.fullName) || u.fullName}" placeholder="VD: Thầy Huỳnh Thanh Chí" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-800 focus:border-indigo-600 outline-none">
-                    </div>
-                    <div>
-                      <label class="block text-xs font-bold text-slate-700 mb-1">Tên đăng nhập</label>
-                      <input type="text" id="inlineAdminUsername" readonly value="${String((this.state.admin && this.state.admin.username) || u.username || '').toUpperCase()}" class="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-100 text-xs font-mono font-bold text-slate-600 outline-none">
-                    </div>
-                  </div>
-
-                  <p class="text-[11px] text-slate-500"><i class="fa-solid fa-circle-info mr-1 text-indigo-400"></i>Mật khẩu gắn với tên đăng nhập nên tên này không đổi được. Muốn dùng tên khác, hãy thêm một tài khoản quản trị mới ở bên dưới.</p>
-                </div>
-
-                <div class="pt-1 flex justify-end">
-                  <button type="submit" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition inline-flex items-center gap-1.5 cursor-pointer">
-                    <i class="fa-solid fa-floppy-disk"></i><span>Lưu Hồ Sơ Giáo Viên</span>
-                  </button>
-                </div>
-              </form>
-
-              <!-- Card B: Đổi Mật Khẩu -->
-              <form onsubmit="event.preventDefault(); App.handleAdminPasswordSave();" class="p-5 rounded-2xl border border-slate-200 bg-slate-50/50 flex flex-col justify-between space-y-4">
-                <div class="space-y-3.5">
-                  <div class="flex items-center justify-between gap-2">
-                    <div class="flex items-center space-x-2.5">
-                      <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-xs">
-                        <i class="fa-solid fa-key text-sm"></i>
-                      </div>
-                      <div>
-                        <h4 class="text-sm font-extrabold text-slate-900">Đổi Mật Khẩu</h4>
-                        <p class="text-[11px] text-slate-500">Đổi xong, các máy khác đang dùng tài khoản này phải đăng nhập lại</p>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1">Mật khẩu hiện tại *</label>
-                    <input type="password" id="inlineAdminOldPass" required autocomplete="current-password" placeholder="Nhập mật khẩu đang sử dụng" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono focus:border-indigo-600 outline-none">
-                  </div>
-
-                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label class="block text-xs font-bold text-slate-700 mb-1">Mật khẩu mới *</label>
-                      <input type="password" id="inlineAdminNewPass" required autocomplete="new-password" placeholder="Ít nhất 8 ký tự" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono focus:border-indigo-600 outline-none">
-                    </div>
-                    <div>
-                      <label class="block text-xs font-bold text-slate-700 mb-1">Xác nhận mật khẩu mới *</label>
-                      <input type="password" id="inlineAdminConfirmPass" required autocomplete="new-password" placeholder="Nhập lại mật khẩu mới" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono focus:border-indigo-600 outline-none">
-                    </div>
-                  </div>
-                </div>
-
-                <div class="pt-1 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-2">
-                  <button type="button" onclick="App.showForgotPasswordHelp('admin')" class="w-full sm:w-auto px-3.5 py-2 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold transition inline-flex items-center justify-center gap-1.5 cursor-pointer text-center break-words">
-                    <i class="fa-solid fa-circle-question shrink-0"></i><span>Quên mật khẩu?</span>
-                  </button>
-                  <button type="submit" class="w-full sm:w-auto px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-xs transition inline-flex items-center justify-center gap-1.5 cursor-pointer">
-                    <i class="fa-solid fa-shield-halved shrink-0"></i><span>Cập Nhật Mật Khẩu</span>
-                  </button>
-                </div>
-              </form>
-            </div>
-
-            <!-- Khối Quản Lý Tài Khoản Quản Trị / Giáo Viên Khác -->
-            <div class="pb-6 border-b border-slate-200">
-              <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-3.5">
-                <div>
-                  <h4 class="text-xs font-extrabold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                    <i class="fa-solid fa-users-gear text-indigo-600"></i>
-                    <span>Danh Sách Tài Khoản Quản Trị / Giáo Viên (${(this.getAdminAccounts()).length})</span>
-                  </h4>
-                  <p class="text-xs text-slate-500 mt-0.5">Thêm tài khoản cho các Thầy/Cô khác cùng quản lý đề thi, chấm điểm và xem kết quả</p>
-                </div>
-                <button type="button" onclick="App.showAddAdminModal()" class="ui-btn bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs shrink-0 self-start sm:self-auto">
-                  <i class="fa-solid fa-user-plus"></i>
-                  <span>Thêm Tài Khoản Quản Trị</span>
-                </button>
-              </div>
-
-              <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                ${(this.getAdminAccounts()).map(acc => {
-                  const isMaster = String(acc.username || '').toUpperCase() === 'ADMIN';
-                  const isCurrent = String(acc.username || '').toUpperCase() === String(u.username || '').toUpperCase();
-                  return `
-                    <div class="p-4 rounded-2xl border ${isCurrent ? 'border-indigo-300 bg-indigo-50/40 ring-1 ring-indigo-200' : 'border-slate-200 bg-slate-50/60'} flex flex-col justify-between space-y-3">
-                      <div class="flex items-start justify-between gap-2">
-                        <div class="flex items-center space-x-2.5 min-w-0">
-                          <div class="w-9 h-9 rounded-xl ${isMaster ? 'bg-amber-600' : 'bg-indigo-600'} text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-xs">
-                            <i class="fa-solid ${isMaster ? 'fa-crown' : 'fa-chalkboard-user'}"></i>
-                          </div>
-                          <div class="min-w-0">
-                            <div class="flex items-center gap-1.5 flex-wrap">
-                              <h5 class="text-xs font-bold text-slate-900 truncate" title="${this.escapeHtmlAttr(acc.fullName || acc.username)}">${this.escapeHtmlAttr(acc.fullName || acc.username)}</h5>
-                              ${isCurrent ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-indigo-600 text-white">Bạn</span>' : ''}
-                            </div>
-                            <div class="text-[11px] font-mono text-indigo-700 font-bold">${acc.username}</div>
-                          </div>
-                        </div>
-                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${isMaster ? 'bg-amber-100 text-amber-800 border border-amber-200' : 'bg-slate-200 text-slate-700'}">
-                          ${isMaster ? 'Admin gốc' : 'Giáo viên'}
-                        </span>
-                      </div>
-
-                      <div class="text-[11px] text-slate-500 truncate" title="${acc.email || this.ADMIN_RECOVERY_EMAIL}">
-                        <i class="fa-regular fa-envelope text-slate-400 mr-1"></i>${acc.email || this.ADMIN_RECOVERY_EMAIL}
-                      </div>
-                      <div>${this.renderAccountStatusBadge('admin', acc.username)}</div>
-
-                      <div class="pt-2 border-t border-slate-200/70 flex items-center justify-between gap-2">
-                        <button type="button" onclick="App.showChangeAdminPassModal('${acc.username}')" class="px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-50 text-indigo-700 border border-slate-200 text-xs font-bold transition cursor-pointer flex items-center gap-1">
-                          <i class="fa-solid fa-key text-[10px]"></i><span>Đổi MK</span>
-                        </button>
-                        ${(!isMaster && !isCurrent) ? `
-                          <button type="button" onclick="App.deleteAdminAccount('${acc.username}')" class="px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 text-xs font-bold transition cursor-pointer flex items-center gap-1" title="Xóa tài khoản này">
-                            <i class="fa-solid fa-trash text-[10px]"></i><span>Xóa</span>
-                          </button>
-                        ` : ''}
-                      </div>
-                    </div>
-                  `;
-                }).join('')}
-              </div>
-            </div>
-
-            <!-- Khối Giao Diện, Bộ Màu Tùy Ý & Độ Tương Phản -->
-            <div class="pb-6 border-b border-slate-200">
-              <div class="flex items-center justify-between mb-3.5">
-                <h4 class="text-xs font-extrabold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                  <i class="fa-solid fa-palette text-indigo-600"></i>
-                  <span>Giao Diện Sáng / Tối, Bộ Màu Tùy Chỉnh &amp; Độ Tương Phản</span>
-                </h4>
-              </div>
-              <div class="p-4 sm:p-5 rounded-2xl border border-slate-200 bg-slate-50/40">
-                ${this.renderAppearanceControlsHtml('settings')}
-              </div>
-            </div>
-
-            <!-- Khối Giám Sát Phòng Thi & Cảnh Báo Thoát Ứng Dụng Trên Điện Thoại -->
-            <div class="pb-6 border-b border-slate-200">
-              <h4 class="text-xs font-extrabold text-slate-700 uppercase tracking-wider mb-3 flex items-center gap-1.5">
-                <i class="fa-solid fa-mobile-screen-button text-rose-600"></i><span>Giám Sát Phòng Thi Trên Điện Thoại &amp; Trình Duyệt</span>
-              </h4>
-              <div class="p-4 sm:p-5 rounded-2xl border ${this.isExamExitWarningEnabled() ? 'border-rose-200 bg-rose-50/50' : 'border-slate-200 bg-slate-50/60'} flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                <div class="space-y-1.5">
-                  <div class="flex flex-wrap items-center gap-2">
-                    <h5 class="text-sm font-extrabold text-slate-900">Cảnh Báo &amp; Nhắc Vi Phạm Khi Thoát Ra Ngoài Lúc Đang Thi</h5>
-                    <span id="warnOnExitStatusPill" class="px-2.5 py-0.5 rounded-full text-xs font-bold ${this.isExamExitWarningEnabled() ? 'bg-rose-100 text-rose-800 border border-rose-200' : 'bg-slate-200 text-slate-600'}">
-                      ${this.isExamExitWarningEnabled() ? 'Đang Bật Giám Sát' : 'Đang Tắt'}
-                    </span>
-                  </div>
-                  <p class="text-xs text-slate-600 leading-relaxed max-w-3xl">
-                    Khi bật: Nếu học sinh thi trên điện thoại (App iOS / Safari / Chrome) hoặc máy tính mà vuốt ra màn hình chính, chuyển sang ứng dụng khác (Zalo, Camera, trình duyệt...), mở đa nhiệm hoặc rời tab khi đang làm bài, hệ thống sẽ lập tức <strong>rung cảnh báo, hiện bảng nhắc vi phạm quy chế</strong> và <strong>cộng số lần vi phạm vào sổ điểm gửi Giáo viên</strong>.
-                  </p>
-                </div>
-                <div class="flex items-center gap-2.5 w-full sm:w-auto shrink-0">
-                  <input type="checkbox" class="ui-switch switch-rose shrink-0" ${this.isExamExitWarningEnabled() ? 'checked' : ''} onchange="App.toggleSetting('warnOnExitExam')" aria-label="Bật tắt cảnh báo thoát màn hình">
-                  <button type="button" id="toggleWarnOnExitExamBtn" onclick="App.toggleSetting('warnOnExitExam')" class="ui-btn px-3 sm:px-4 flex-1 sm:flex-initial min-w-0 ${this.isExamExitWarningEnabled() ? 'bg-rose-600 hover:bg-rose-700 text-white shadow-sm' : 'bg-slate-800 hover:bg-slate-900 text-white shadow-sm'}">
-                    <i class="fa-solid ${this.isExamExitWarningEnabled() ? 'fa-shield-halved' : 'fa-power-off'} shrink-0"></i>
-                    <span>${this.isExamExitWarningEnabled() ? 'Tắt Cảnh Báo Thoát Màn Hình' : 'Bật Cảnh Báo Thoát Màn Hình'}</span>
-                  </button>
-                </div>
-              </div>
-
-              <div class="mt-3 p-4 sm:p-5 rounded-2xl border ${this.isScreenshotWarningEnabled() ? 'border-amber-200 bg-amber-50/50' : 'border-slate-200 bg-slate-50/60'} flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                <div class="space-y-1.5">
-                  <div class="flex flex-wrap items-center gap-2">
-                    <h5 class="text-sm font-extrabold text-slate-900">Phát Còi Cảnh Báo &amp; Che Đề Khi Học Sinh Chụp Màn Hình</h5>
-                    <span id="warnOnScreenshotStatusPill" class="px-2.5 py-0.5 rounded-full text-xs font-bold ${this.isScreenshotWarningEnabled() ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-slate-200 text-slate-600'}">
-                      ${this.isScreenshotWarningEnabled() ? 'Đang Bật Chống Chụp' : 'Đang Tắt'}
-                    </span>
-                  </div>
-                  <p class="text-xs text-slate-600 leading-relaxed max-w-3xl">
-                    Khi bật: Phát hiện phím <strong>PrintScreen, Win/Cmd + Shift + S, Ctrl + Shift + S, Ctrl + P</strong> hoặc <strong>thao tác 3 ngón chụp màn hình cảm ứng</strong> sẽ phát <strong>âm thanh còi cảnh báo, làm mờ đề thi tức thì, đóng dấu chìm mã học sinh</strong> và lưu số lần chụp vào biên bản nộp bài.
-                  </p>
-                </div>
-                <div class="flex items-center gap-2.5 w-full sm:w-auto shrink-0">
-                  <input type="checkbox" class="ui-switch switch-rose shrink-0" ${this.isScreenshotWarningEnabled() ? 'checked' : ''} onchange="App.toggleSetting('warnOnScreenshot')" aria-label="Bật tắt cảnh báo chụp màn hình">
-                  <button type="button" id="toggleWarnOnScreenshotBtn" onclick="App.toggleSetting('warnOnScreenshot')" class="ui-btn px-3 sm:px-4 flex-1 sm:flex-initial min-w-0 ${this.isScreenshotWarningEnabled() ? 'bg-amber-600 hover:bg-amber-700 text-white shadow-sm' : 'bg-slate-800 hover:bg-slate-900 text-white shadow-sm'}">
-                    <i class="fa-solid ${this.isScreenshotWarningEnabled() ? 'fa-camera' : 'fa-power-off'} shrink-0"></i>
-                    <span>${this.isScreenshotWarningEnabled() ? 'Tắt Cảnh Báo Chụp Màn Hình' : 'Bật Cảnh Báo Chụp Màn Hình'}</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <h4 class="text-xs font-extrabold text-slate-700 uppercase tracking-wider mb-3 flex items-center gap-1.5">
-                <i class="fa-solid fa-user-graduate text-indigo-600"></i><span>Phân Quyền Hiển Thị Cho Học Sinh</span>
-              </h4>
-            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-              <!-- Cấu hình 1: Cho phép xem điểm bản thân -->
-              <div class="p-4 rounded-xl border ${this.state.settings.allowStudentViewOwnScore ? 'border-emerald-200 bg-emerald-50/30' : 'border-slate-200 bg-slate-50/60'} flex flex-col justify-between space-y-3">
-                <div class="space-y-2">
-                  <div class="flex items-start justify-between gap-2">
-                    <h4 class="text-xs font-bold text-slate-800">1. Xem Điểm Bản Thân</h4>
-                    <input type="checkbox" class="ui-switch switch-emerald" ${this.state.settings.allowStudentViewOwnScore ? 'checked' : ''} onchange="App.toggleSetting('allowStudentViewOwnScore')" aria-label="Cho phép học sinh xem điểm bản thân">
-                  </div>
-                  <div class="flex items-center gap-1.5">
-                    <span class="text-[11px] font-bold px-2 py-0.5 rounded-full ${this.state.settings.allowStudentViewOwnScore ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}">
-                      ${this.state.settings.allowStudentViewOwnScore ? 'Đang Mở' : 'Đang Khóa'}
-                    </span>
-                  </div>
-                  <p class="text-[11px] text-slate-500 leading-relaxed">Học sinh được tra cứu kết quả bài làm của chính mình.</p>
-                </div>
-                <button type="button" onclick="App.toggleSetting('allowStudentViewOwnScore')" class="ui-btn w-full ${this.state.settings.allowStudentViewOwnScore ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-slate-200 hover:bg-slate-300 text-slate-700'}">
-                  <i class="fa-solid ${this.state.settings.allowStudentViewOwnScore ? 'fa-lock-open' : 'fa-lock'}"></i>
-                  <span>${this.state.settings.allowStudentViewOwnScore ? 'Khóa Quyền Xem Điểm' : 'Mở Cho Xem Điểm'}</span>
-                </button>
-              </div>
-
-              <!-- Cấu hình 2: So sánh kết quả Lớp / Khối (chỉ mở khi Admin cho phép) -->
-              <div class="p-4 rounded-xl border ${this.state.settings.allowStudentViewClassBoard ? 'border-indigo-300 bg-indigo-50/40' : 'border-slate-200 bg-slate-50/60'} flex flex-col justify-between space-y-3">
-                <div class="space-y-2">
-                  <div class="flex items-start justify-between gap-2">
-                    <h4 class="text-xs font-bold text-slate-800">2. So Sánh Lớp / Khối</h4>
-                    <input type="checkbox" id="togglePeerCompareSwitch" class="ui-switch" ${this.state.settings.allowStudentViewClassBoard ? 'checked' : ''} onchange="App.toggleSetting('allowStudentViewClassBoard')" aria-label="Mở quyền so sánh kết quả lớp hoặc khối">
-                  </div>
-                  <div class="flex flex-wrap items-center gap-1.5">
-                    <span id="peerCompareStatusBadge" class="text-[11px] font-bold px-2 py-0.5 rounded-full ${this.state.settings.allowStudentViewClassBoard ? 'bg-indigo-100 text-indigo-800' : 'bg-slate-200 text-slate-600'}">
-                      ${this.state.settings.allowStudentViewClassBoard ? 'Đang Mở Cho Xem' : 'Đang Khóa'}
-                    </span>
-                  </div>
-                  <p class="text-[11px] text-slate-500 leading-relaxed">Học sinh chỉ xem được khi Admin mở, và chỉ đối chiếu trong <strong>Lớp mình</strong> hoặc <strong>Toàn khối mình</strong>.</p>
-                  <div class="pt-1 space-y-1">
-                    <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Phạm vi cho phép khi mở:</div>
-                    <div class="grid grid-cols-3 gap-1 bg-white p-1 rounded-xl border border-slate-200 text-[11px] font-bold">
-                      <button type="button" id="compareScopePill_both" onclick="App.setStudentCompareScope('both')" class="py-1 px-1.5 rounded-lg transition cursor-pointer ${(!this.state.settings.studentCompareScope || this.state.settings.studentCompareScope === 'both') ? 'bg-indigo-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-slate-100'}">Lớp &amp; Khối</button>
-                      <button type="button" id="compareScopePill_class" onclick="App.setStudentCompareScope('class')" class="py-1 px-1.5 rounded-lg transition cursor-pointer ${this.state.settings.studentCompareScope === 'class' ? 'bg-indigo-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-slate-100'}">Chỉ Lớp</button>
-                      <button type="button" id="compareScopePill_grade" onclick="App.setStudentCompareScope('grade')" class="py-1 px-1.5 rounded-lg transition cursor-pointer ${this.state.settings.studentCompareScope === 'grade' ? 'bg-indigo-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-slate-100'}">Chỉ Khối</button>
-                    </div>
-                  </div>
-                </div>
-                <button type="button" id="togglePeerCompareBtn" onclick="App.toggleSetting('allowStudentViewClassBoard')" class="ui-btn w-full ${this.state.settings.allowStudentViewClassBoard ? 'bg-indigo-600 hover:bg-indigo-700 text-white' : 'bg-slate-200 hover:bg-slate-300 text-slate-700'}">
-                  <i class="fa-solid ${this.state.settings.allowStudentViewClassBoard ? 'fa-lock' : 'fa-unlock-keyhole'}"></i>
-                  <span>${this.state.settings.allowStudentViewClassBoard ? 'Khóa Bảng So Sánh' : 'Mở Bảng So Sánh'}</span>
-                </button>
-              </div>
-
-              <!-- Cấu hình 3: Ẩn danh thông tin học sinh khác -->
-              <div class="p-4 rounded-xl border ${this.state.settings.anonymizeOtherStudents ? 'border-purple-200 bg-purple-50/30' : 'border-slate-200 bg-slate-50/60'} flex flex-col justify-between space-y-3">
-                <div class="space-y-2">
-                  <div class="flex items-start justify-between gap-2">
-                    <h4 class="text-xs font-bold text-slate-800">3. Ẩn Danh Bạn Khác</h4>
-                    <input type="checkbox" class="ui-switch switch-purple" ${this.state.settings.anonymizeOtherStudents ? 'checked' : ''} onchange="App.toggleSetting('anonymizeOtherStudents')" aria-label="Ẩn danh tên học sinh khác">
-                  </div>
-                  <div class="flex items-center gap-1.5">
-                    <span class="text-[11px] font-bold px-2 py-0.5 rounded-full ${this.state.settings.anonymizeOtherStudents ? 'bg-purple-100 text-purple-800' : 'bg-amber-100 text-amber-800'}">
-                      ${this.state.settings.anonymizeOtherStudents ? 'Đang Ẩn Danh' : 'Hiện Tên Thật'}
-                    </span>
-                  </div>
-                  <p class="text-[11px] text-slate-500 leading-relaxed">Che tên/mã bạn khác (VD "Học sinh ẩn danh #1"), giữ nguyên điểm.</p>
-                </div>
-                <button type="button" onclick="App.toggleSetting('anonymizeOtherStudents')" class="ui-btn w-full ${this.state.settings.anonymizeOtherStudents ? 'bg-purple-600 hover:bg-purple-700 text-white' : 'bg-slate-200 hover:bg-slate-300 text-slate-700'}">
-                  <i class="fa-solid ${this.state.settings.anonymizeOtherStudents ? 'fa-user-secret' : 'fa-users'}"></i>
-                  <span>${this.state.settings.anonymizeOtherStudents ? 'Tắt Ẩn Danh (Tên Thật)' : 'Bật Ẩn Danh'}</span>
-                </button>
-              </div>
-
-              <!-- Cấu hình 4: Bật/Tắt hiển thị đáp án đúng & lời giải chi tiết -->
-              <div class="p-4 rounded-xl border ${this.state.settings.allowStudentViewAnswers ? 'border-emerald-200 bg-emerald-50/30' : 'border-slate-200 bg-slate-50/60'} flex flex-col justify-between space-y-3">
-                <div class="space-y-2">
-                  <div class="flex items-start justify-between gap-2">
-                    <h4 class="text-xs font-bold text-slate-800">4. Đáp Án &amp; Lời Giải</h4>
-                    <input type="checkbox" class="ui-switch switch-emerald" ${this.state.settings.allowStudentViewAnswers ? 'checked' : ''} onchange="App.toggleSetting('allowStudentViewAnswers')" aria-label="Cho phép xem đáp án và lời giải">
-                  </div>
-                  <div class="flex items-center gap-1.5">
-                    <span class="text-[11px] font-bold px-2 py-0.5 rounded-full ${this.state.settings.allowStudentViewAnswers ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}">
-                      ${this.state.settings.allowStudentViewAnswers ? 'Đang Mở' : 'Đang Khóa'}
-                    </span>
-                  </div>
-                  <p class="text-[11px] text-slate-500 leading-relaxed">Cho phép học sinh xem đáp án đúng (A/B/C/D) và lời giải sau khi nộp.</p>
-                </div>
-                <button type="button" onclick="App.toggleSetting('allowStudentViewAnswers')" class="ui-btn w-full ${this.state.settings.allowStudentViewAnswers ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-slate-200 hover:bg-slate-300 text-slate-700'}">
-                  <i class="fa-solid ${this.state.settings.allowStudentViewAnswers ? 'fa-eye' : 'fa-eye-slash'}"></i>
-                  <span>${this.state.settings.allowStudentViewAnswers ? 'Khóa Đáp Án &amp; Lời Giải' : 'Mở Cho Xem Đáp Án'}</span>
-                </button>
-              </div>
-
-              <!-- Cấu hình 5: Bắt buộc Học sinh đăng nhập mới được xem & tải tài liệu -->
-              <div class="p-4 rounded-xl border ${this.isStudentLoginRequiredForDocs() ? 'border-rose-200 bg-rose-50/40' : 'border-slate-200 bg-slate-50/60'} flex flex-col justify-between space-y-3 md:col-span-2 lg:col-span-4">
-                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                  <div class="space-y-1.5">
-                    <div class="flex flex-wrap items-center gap-2">
-                      <h4 class="text-xs sm:text-sm font-extrabold text-slate-900">5. Chỉ Học Sinh Đăng Nhập Mới Được Xem &amp; Tải Tài Liệu / Phiếu Bài Tập / Đề Thi</h4>
-                      <span id="requireLoginDocsStatusPill" class="text-[11px] font-bold px-2.5 py-0.5 rounded-full ${this.isStudentLoginRequiredForDocs() ? 'bg-rose-100 text-[#650f12] border border-rose-200' : 'bg-slate-200 text-slate-600'}">
-                        ${this.isStudentLoginRequiredForDocs() ? 'Đang Bật (Bắt Buộc Đăng Nhập)' : 'Đang Tắt'}
-                      </span>
-                    </div>
-                    <p class="text-[11px] sm:text-xs text-slate-600 leading-relaxed">
-                      Khi bật: Chỉ có học sinh đã đăng nhập bằng <strong>Mã học sinh &amp; Mật khẩu</strong> mới được phép truy cập <strong>Xem file online, Tải PDF về in, xem Bảng Sheet &amp; Cây Thư Mục Khối 10 · 11 · 12</strong> và làm bài tập. Khách chưa đăng nhập bị chặn hoàn toàn.
-                    </p>
-                  </div>
-                  <div class="flex items-center gap-2.5 shrink-0">
-                    <input type="checkbox" id="toggleRequireLoginDocsSwitch" class="ui-switch switch-rose shrink-0" ${this.isStudentLoginRequiredForDocs() ? 'checked' : ''} onchange="App.toggleSetting('requireStudentLoginForDocs')" aria-label="Chỉ học sinh đăng nhập mới được xem và tải tài liệu">
-                    <button type="button" id="toggleRequireStudentLoginDocsBtn" onclick="App.toggleSetting('requireStudentLoginForDocs')" class="ui-btn px-3.5 ${this.isStudentLoginRequiredForDocs() ? 'bg-[#650f12] hover:bg-[#3d0709] text-[#ffe27d]' : 'bg-slate-800 hover:bg-slate-900 text-white'}">
-                      <i class="fa-solid ${this.isStudentLoginRequiredForDocs() ? 'fa-user-lock' : 'fa-lock-open'}"></i>
-                      <span>${this.isStudentLoginRequiredForDocs() ? 'Đang Bắt Buộc HS Đăng Nhập' : 'Bật Bắt Buộc HS Đăng Nhập'}</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-            </div>
-            </div>
-          </section>
-          ` : ''}
-
-          ${this.state.adminMainTab === 'main' ? `
-          <!-- Tổng Quan & Sổ Điểm -->
-          <div class="space-y-4">
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
-              <div onclick="App.setAdminMainTab('students')" class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:border-indigo-300 hover:shadow-md transition cursor-pointer group">
-                <div class="text-xs font-semibold text-slate-500 uppercase flex items-center justify-between">
-                  <span>Học sinh</span>
-                  <i class="fa-solid fa-arrow-right text-[10px] text-slate-400 group-hover:text-indigo-600 transition"></i>
-                </div>
-                <div class="text-2xl font-bold text-slate-900 mt-1 font-mono">${this.state.students.length} <span class="text-xs font-normal text-slate-400">HS</span></div>
-              </div>
-              <div onclick="App.setAdminMainTab('exams')" class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:border-indigo-300 hover:shadow-md transition cursor-pointer group">
-                <div class="text-xs font-semibold text-slate-500 uppercase flex items-center justify-between">
-                  <span>Đề thi</span>
-                  <i class="fa-solid fa-arrow-right text-[10px] text-slate-400 group-hover:text-indigo-600 transition"></i>
-                </div>
-                <div class="text-2xl font-bold text-indigo-600 mt-1 font-mono">${this.state.exams.length} <span class="text-xs font-normal text-slate-400">đề</span></div>
-              </div>
-              <div onclick="App.setAdminMainTab('homeworks')" class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:border-indigo-300 hover:shadow-md transition cursor-pointer group">
-                <div class="text-xs font-semibold text-slate-500 uppercase flex items-center justify-between">
-                  <span>BTVN &amp; Tài liệu</span>
-                  <i class="fa-solid fa-arrow-right text-[10px] text-slate-400 group-hover:text-indigo-600 transition"></i>
-                </div>
-                <div class="text-2xl font-bold text-blue-600 mt-1 font-mono">${hwOnlyCount} <span class="text-xs font-normal text-slate-400">BTVN • ${docOnlyCount} TL</span></div>
-              </div>
-              <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                <div class="text-xs font-semibold text-slate-500 uppercase">Lượt nộp bài</div>
-                <div class="text-2xl font-bold text-emerald-600 mt-1 font-mono">${this.state.submissions.length} <span class="text-xs font-normal text-slate-400">lượt${pendingHwGradeCount > 0 ? ` (${pendingHwGradeCount} chờ chấm)` : ''}</span></div>
-              </div>
-            </div>
-
-            <!-- Thanh thao tác nhanh -->
-            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-3">
-              <div class="flex items-center space-x-2 text-xs text-slate-600 font-semibold">
-                <i class="fa-solid fa-bolt text-amber-500"></i>
-                <span>Thao tác nhanh:</span>
-              </div>
-              <div class="flex flex-wrap items-center gap-2">
-                <button onclick="App.showClassGroupsModal();" class="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded-xl text-xs font-bold transition flex items-center gap-1.5 border border-amber-200 cursor-pointer">
-                  <i class="fa-solid fa-people-roof"></i><span>Nhóm lớp (${allClasses.length})</span>
-                </button>
-                <button onclick="App.setAdminMainTab('homeworks'); App.showAddHomeworkModal({ itemKind: 'homework' });" class="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-xl text-xs font-bold transition flex items-center gap-1.5 border border-emerald-200 cursor-pointer">
-                  <i class="fa-solid fa-paper-plane"></i><span>Giao BTVN theo lớp</span>
-                </button>
-                <button onclick="App.setAdminMainTab('students'); App.showAddStudentModal();" class="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-xl text-xs font-bold transition flex items-center gap-1.5 border border-indigo-200 cursor-pointer">
-                  <i class="fa-solid fa-user-plus"></i><span>Thêm học sinh</span>
-                </button>
-                <button onclick="App.setAdminMainTab('exams'); App.showCreateExamModal();" class="px-3 py-1.5 bg-teal-50 hover:bg-teal-100 text-teal-700 rounded-xl text-xs font-bold transition flex items-center gap-1.5 border border-teal-200 cursor-pointer">
-                  <i class="fa-solid fa-cloud-arrow-up"></i><span>Thêm đề thi</span>
-                </button>
-                <button onclick="App.setAdminMainTab('homeworks'); App.showAddHomeworkModal({ itemKind: 'document' });" class="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-xl text-xs font-bold transition flex items-center gap-1.5 border border-blue-200 cursor-pointer">
-                  <i class="fa-solid fa-file-circle-plus"></i><span>Thêm tài liệu</span>
-                </button>
-                <button onclick="App.setAdminMainTab('settings');" class="px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 rounded-xl text-xs font-bold transition flex items-center gap-1.5 border border-purple-200 cursor-pointer">
-                  <i class="fa-solid fa-sliders"></i><span>Cài đặt &amp; bảo mật</span>
-                </button>
-                <button onclick="App.showIosAppModal(false, 'android');" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-1.5 border border-slate-200 cursor-pointer">
-                  <i class="fa-brands fa-android"></i><span>App Android / iOS</span>
-                </button>
-              </div>
+          ${tab === 'main' ? `
+          <div class="so-lieu">
+            <button type="button" onclick="App.setAdminMainTab('students')"><b>${this.state.students.length}</b><span>Học sinh</span></button>
+            <button type="button" onclick="App.setAdminMainTab('exams')"><b>${this.state.exams.length}</b><span>Đề thi</span></button>
+            <button type="button" onclick="App.setAdminMainTab('homeworks')"><b>${hwOnlyCount}</b><span>Bài tập đã giao</span></button>
+            <button type="button" onclick="App.setAdminMainTab('homeworks')" class="${pendingHwGradeCount > 0 ? 'can-lam' : ''}"><b>${pendingHwGradeCount}</b><span>Bài chờ chấm</span></button>
+            <button type="button" onclick="App.setAdminViewTab('log')"><b>${this.state.submissions.length}</b><span>Lượt nộp</span></button>
+            <div class="lam-nhanh">
+              <button type="button" onclick="App.setAdminMainTab('homeworks'); App.showAddHomeworkModal({ itemKind: 'homework' });" class="ui-btn ui-btn-primary"><i class="fa-solid fa-paper-plane"></i><span>Giao bài tập</span></button>
+              <button type="button" onclick="App.setAdminMainTab('exams'); App.showCreateExamModal();" class="ui-btn ui-btn-secondary"><i class="fa-solid fa-plus"></i><span>Thêm đề thi</span></button>
+              <button type="button" onclick="App.setAdminMainTab('students'); App.showAddStudentModal();" class="ui-btn ui-btn-secondary"><i class="fa-solid fa-user-plus"></i><span>Thêm học sinh</span></button>
             </div>
           </div>
 
-          <!-- Sổ Điểm Tổng Hợp & Nhật Ký Nộp Bài -->
-          <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div class="p-5 sm:p-6 border-b border-slate-100 flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-gradient-to-r from-slate-50 via-white to-indigo-50/30">
-              <div>
-                <div class="flex items-center flex-wrap gap-2">
-                  <h3 class="text-lg font-bold text-slate-900 flex items-center">
-                    <i class="fa-solid fa-table-cells text-indigo-600 mr-2"></i>
-                    Sổ Điểm Tổng Hợp &amp; Nhật Ký Nộp Bài
-                  </h3>
-                  <span id="adminGradebookSummaryBadge" class="text-xs bg-indigo-50 text-indigo-700 font-bold px-2.5 py-0.5 rounded-full border border-indigo-100">
-                    ${examsList.length} đề thi • ${filteredStudents.length} học sinh
-                  </span>
+          <section class="khung-muc bg-white rounded-2xl border border-slate-200 shadow-sm">
+            ${this.dauMucHtml({
+              icon: 'fa-table-cells', ten: this.state.adminViewTab === 'log' ? 'Nhật ký nộp bài' : 'Sổ điểm',
+              moTa: `<span id="adminGradebookSummaryBadge">${examsList.length} đề thi • ${filteredStudents.length} học sinh</span>`,
+              phai: `
+                <div class="nhom-nut">
+                  <button type="button" onclick="App.setAdminViewTab('matrix')" class="${this.state.adminViewTab === 'log' ? '' : 'dang-chon'}">Sổ điểm</button>
+                  <button type="button" onclick="App.setAdminViewTab('log')" class="${this.state.adminViewTab === 'log' ? 'dang-chon' : ''}">Nhật ký nộp bài</button>
                 </div>
-                <p class="text-xs text-slate-500 mt-1">Theo dõi điểm số các đề thi, điểm trung bình và phân loại học lực của học sinh</p>
-              </div>
-
-              <div class="flex flex-wrap items-center gap-2 w-full lg:w-auto">
-                <div class="flex-1 sm:flex-initial flex items-center bg-white rounded-xl pl-3 pr-1.5 py-1 border border-slate-200 text-xs min-w-0">
-                  <span class="text-slate-500 mr-1.5 font-medium shrink-0">Khối:</span>
-                  <select id="adminGradeFilterSelect" onchange="App.filterAdminGrade(this.value)" class="bg-transparent font-bold text-indigo-700 outline-none cursor-pointer py-0.5 pl-1 w-full min-w-0">
+                <button type="button" onclick="App.exportMatrixCSV()" class="ui-btn ui-btn-secondary"><i class="fa-solid fa-file-excel"></i><span>Xuất bảng điểm</span></button>`
+            })}
+            <div class="thanh-loc">
+              <div class="flex flex-col md:flex-row md:items-center gap-2">
+                <div class="o-tim relative">
+                  <i class="fa-solid fa-magnifying-glass"></i>
+                  <input type="text" id="adminGradebookSearchInput" value="${this.escapeHtmlAttr(this.state.adminGradebookSearch || '')}" oninput="App.onAdminGradebookSearch(this.value)" placeholder="Tìm học sinh, gõ không dấu cũng được" aria-label="Tìm học sinh trong sổ điểm">
+                  <button type="button" id="clearAdminGradebookSearchBtn" onclick="App.clearAdminGradebookSearch()" class="${this.state.adminGradebookSearch ? '' : 'hidden'} absolute right-2 top-1.5 w-6 h-6 rounded-full hover:bg-slate-200 text-slate-400 hover:text-slate-700 flex items-center justify-center cursor-pointer" title="Xóa từ khóa" aria-label="Xóa từ khóa">
+                    <i class="fa-solid fa-xmark text-xs"></i>
+                  </button>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <select id="adminGradeFilterSelect" onchange="App.filterAdminGrade(this.value)" class="o-chon" aria-label="Lọc theo khối">
                     <option value="ALL" ${(!this.state.adminGradeFilter || this.state.adminGradeFilter === 'ALL') ? 'selected' : ''}>Tất cả khối</option>
-                    ${[6, 7, 8, 9, 10, 11, 12].map(g => `
-                      <option value="${g}" ${String(this.state.adminGradeFilter) === String(g) ? 'selected' : ''}>Khối ${g}</option>
-                    `).join('')}
+                    ${[6, 7, 8, 9, 10, 11, 12].map(g => `<option value="${g}" ${String(this.state.adminGradeFilter) === String(g) ? 'selected' : ''}>Khối ${g}</option>`).join('')}
+                  </select>
+                  <select id="adminClassFilterSelect" onchange="App.filterAdminGradebook(this.value)" class="o-chon" aria-label="Lọc theo lớp">
+                    <option value="ALL" ${this.state.adminClassFilter === 'ALL' ? 'selected' : ''}>Tất cả lớp</option>
+                    ${allClasses.map(c => `<option value="${this.escapeHtmlAttr(c)}" ${this.isSameClassName(this.state.adminClassFilter, c) ? 'selected' : ''}>Lớp ${this.escapeHtmlAttr(c)}</option>`).join('')}
                   </select>
                 </div>
-
-                <div class="flex-1 sm:flex-initial flex items-center bg-white rounded-xl pl-3 pr-1.5 py-1 border border-slate-200 text-xs min-w-0">
-                  <span class="text-slate-500 mr-1.5 font-medium shrink-0">Lớp:</span>
-                  <select id="adminClassFilterSelect" onchange="App.filterAdminGradebook(this.value)" class="bg-transparent font-bold text-slate-700 outline-none cursor-pointer py-0.5 pl-1 w-full min-w-0">
-                    <option value="ALL" ${this.state.adminClassFilter === 'ALL' ? 'selected' : ''}>Tất cả các lớp</option>
-                    ${allClasses.map(c => `
-                      <option value="${this.escapeHtmlAttr(c)}" ${this.isSameClassName(this.state.adminClassFilter, c) ? 'selected' : ''}>Lớp ${this.escapeHtmlAttr(c)}</option>
-                    `).join('')}
-                  </select>
-                </div>
-
-                <button type="button" id="quickTogglePeerCompareBtn" onclick="App.toggleSetting('allowStudentViewClassBoard')" class="w-full sm:w-auto justify-center px-3 py-1.5 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 cursor-pointer ${this.state.settings.allowStudentViewClassBoard ? 'bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-600 shadow-xs' : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'}" title="Bật/tắt cho phép học sinh so sánh điểm trong Lớp hoặc Khối của mình">
-                  <i class="fa-solid ${this.state.settings.allowStudentViewClassBoard ? 'fa-ranking-star' : 'fa-lock'}"></i>
-                  <span>${this.state.settings.allowStudentViewClassBoard ? 'So sánh HS: Đang Mở' : 'So sánh HS: Đang Khóa'}</span>
-                </button>
-
-                <div class="bg-slate-100 p-1 rounded-xl border border-slate-200 grid grid-cols-2 sm:flex text-xs font-semibold w-full sm:w-auto">
-                  <button onclick="App.setAdminViewTab('matrix')" class="px-2.5 sm:px-3 py-1.5 rounded-lg transition cursor-pointer flex items-center justify-center gap-1 min-w-0 ${this.state.adminViewTab === 'matrix' ? 'bg-white shadow-xs text-indigo-600 font-bold' : 'text-slate-600 hover:text-slate-900'}">
-                    <i class="fa-solid fa-table-list shrink-0"></i><span class="truncate">Sổ Điểm Tổng Hợp</span>
-                  </button>
-                  <button onclick="App.setAdminViewTab('log')" class="px-2.5 sm:px-3 py-1.5 rounded-lg transition cursor-pointer flex items-center justify-center gap-1 min-w-0 ${this.state.adminViewTab === 'log' ? 'bg-white shadow-xs text-indigo-600 font-bold' : 'text-slate-600 hover:text-slate-900'}">
-                    <i class="fa-solid fa-clock-rotate-left shrink-0"></i><span class="truncate">Nhật Ký Nộp Bài</span>
-                  </button>
-                </div>
-
-                <button onclick="App.exportMatrixCSV()" class="w-full sm:w-auto justify-center px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm transition flex items-center cursor-pointer">
-                  <i class="fa-solid fa-file-excel mr-1.5"></i>Xuất Bảng Điểm (.CSV)
-                </button>
               </div>
             </div>
-
-            <!-- Thanh tìm kiếm học sinh ở Sổ Điểm Tổng Hợp & Nhật Ký Nộp Bài -->
-            <div class="px-4 sm:px-6 py-3 bg-slate-50/70 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
-              <div class="relative flex-1 max-w-xl">
-                <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-2.5 text-slate-400 text-xs pointer-events-none"></i>
-                <input
-                  type="text"
-                  id="adminGradebookSearchInput"
-                  value="${this.escapeHtmlAttr(this.state.adminGradebookSearch || '')}"
-                  oninput="App.onAdminGradebookSearch(this.value)"
-                  placeholder="Tìm học sinh theo tên, mã HS (VD: HS001), lớp, khối..."
-                  class="w-full pl-9 pr-8 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium focus:border-indigo-500 outline-none transition"
-                >
-                <button
-                  type="button"
-                  id="clearAdminGradebookSearchBtn"
-                  onclick="App.clearAdminGradebookSearch()"
-                  class="${this.state.adminGradebookSearch ? '' : 'hidden'} absolute right-2 top-1.5 w-6 h-6 rounded-full hover:bg-slate-200 text-slate-400 hover:text-slate-700 flex items-center justify-center cursor-pointer"
-                  title="Xóa từ khóa tìm kiếm"
-                >
-                  <i class="fa-solid fa-xmark text-xs"></i>
-                </button>
-              </div>
-              <div class="text-[11px] text-slate-500 hidden md:flex items-center gap-1.5">
-                <i class="fa-solid fa-lightbulb text-amber-500"></i>
-                <span>Hỗ trợ tìm có dấu hoặc không dấu (VD: gõ "quoc viet" hoặc "HS001")</span>
-              </div>
-            </div>
-
             <div id="adminGradebookContentContainer">
               ${this.renderAdminGradebookContentHtml(filteredStudents, examsList)}
             </div>
@@ -15826,39 +14571,157 @@ const App = {
           ` : ''}
         </main>
 
-        <!-- Footer Cổng Học Sinh -->
-        <footer class="mt-auto py-5 border-t border-slate-200 bg-white/70 backdrop-blur-md text-center text-xs text-slate-500 space-y-1">
-          <div>
-            &copy; 2026 Lớp Toán Anh Chí — <strong>Thầy Huỳnh Thanh Chí</strong> · Khối 6 – 12
-          </div>
-          <div class="flex items-center justify-center flex-wrap gap-2 sm:gap-3 text-[11px] text-slate-400 px-4">
-            <a href="${this.TEACHER_MAIN_WEB_URL}" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 transition underline">Website chính thức</a>
-            <span>•</span>
-            <a href="${this.TEACHER_MAIN_WEB_URL}#lop-hoc" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 transition underline">Lịch các lớp</a>
-            <span>•</span>
-            <a href="${this.TEACHER_MAIN_WEB_URL}#thanh-tich" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 transition underline">Bảng vàng thành tích</a>
-            <span>•</span>
-            <a href="${this.TEACHER_MAIN_WEB_URL}tai-lieu.html" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 transition underline">Kho tài liệu</a>
-            <span>•</span>
-            <a href="${this.TEACHER_ZALO_URL}" target="_blank" rel="noopener noreferrer" class="hover:text-indigo-600 transition underline">Zalo: ${this.TEACHER_PHONE}</a>
-          </div>
-          <div class="pt-1.5 lg:hidden">
-            <button type="button" onclick="App.scrollToTop()" class="px-3.5 py-1.5 rounded-full bg-white hover:bg-indigo-50 text-indigo-700 border border-slate-200 text-[11px] font-bold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer">
-              <i class="fa-solid fa-arrow-up"></i><span>Lên đầu trang</span>
-            </button>
-          </div>
-        </footer>
-
-        <!-- Floating Scroll-To-Top Button (Chỉ hiện khi đã cuộn xuống, không bao giờ đè lên nút nội dung) -->
-        <button type="button" onclick="App.scrollToTop()" class="scroll-top-fab rounded-full bg-indigo-600 hover:bg-indigo-700 text-white shadow-xl flex items-center justify-center active:scale-95 cursor-pointer border-2 border-white" title="Lên đầu trang">
-          <i class="fa-solid fa-arrow-up text-base"></i>
-        </button>
+        ${this.chanTrangHtml()}
+        ${this.thanhDuoiHtml(dsMuc, tab, 'App.setAdminMainTab')}
+        ${this.nutLenDauHtml()}
       </div>
     `;
   },
 
+  // Một dòng cài đặt có công tắc
+  hangCongTacHtml({ ten, moTa, khoa, bat, id = '', them = '' }) {
+    return `
+      <div class="hang-ct">
+        <label class="min-w-0 flex-1"${id ? ` for="${id}"` : ''}>
+          <span class="hang-ct-ten">${ten}</span>
+          <span class="hang-ct-mota">${moTa}</span>
+        </label>
+        <span class="hang-ct-tt${bat ? ' bat' : ''}">${bat ? 'Bật' : 'Tắt'}</span>
+        <input type="checkbox"${id ? ` id="${id}"` : ''} class="ui-switch shrink-0" ${bat ? 'checked' : ''} onchange="App.toggleSetting('${khoa}')" aria-label="${ten}">
+        ${them}
+      </div>`;
+  },
+
+  renderAdminSettingsHtml(u) {
+    const st = this.state.settings || {};
+    const phamVi = ['class', 'grade'].includes(st.studentCompareScope) ? st.studentCompareScope : 'both';
+    const oNhap = 'w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold outline-none focus:border-indigo-600';
+    const khung = (icon, ten, moTa, ruot, phai = '') => `
+      <section class="khung-muc bg-white rounded-2xl border border-slate-200 shadow-sm">
+        ${this.dauMucHtml({ icon, ten, moTa, phai })}
+        <div class="p-4 sm:p-5">${ruot}</div>
+      </section>`;
+    return `
+      <div class="luoi-cai-dat" id="sectionAdminSettings">
+        ${khung('fa-user-graduate', 'Học sinh được xem gì', 'Thay đổi có hiệu lực ngay khi học sinh tải lại trang.', `
+          ${this.hangCongTacHtml({ ten: 'Xem điểm của mình', moTa: 'Tắt thì học sinh nộp bài xong chưa thấy điểm, chờ thầy cô công bố.', khoa: 'allowStudentViewOwnScore', bat: Boolean(st.allowStudentViewOwnScore) })}
+          ${this.hangCongTacHtml({ ten: 'Xem đáp án và lời giải', moTa: 'Sau khi nộp bài, học sinh xem được đáp án đúng và lời giải. Từng đề có thể khóa riêng.', khoa: 'allowStudentViewAnswers', bat: Boolean(st.allowStudentViewAnswers) })}
+          ${this.hangCongTacHtml({
+            ten: 'So sánh với lớp, khối', moTa: 'Học sinh thấy thứ hạng của mình trong phạm vi chọn bên dưới.', khoa: 'allowStudentViewClassBoard', id: 'togglePeerCompareSwitch', bat: Boolean(st.allowStudentViewClassBoard),
+            them: `<div class="nhom-nut w-full">
+              ${[['both', 'Cả lớp và khối'], ['class', 'Chỉ lớp mình'], ['grade', 'Chỉ khối mình']].map(([k, chu]) => `<button type="button" id="compareScopePill_${k}" onclick="App.setStudentCompareScope('${k}')" class="${phamVi === k ? 'dang-chon' : ''}">${chu}</button>`).join('')}
+            </div>`
+          })}
+          ${this.hangCongTacHtml({ ten: 'Ẩn tên bạn khác', moTa: 'Trong bảng so sánh, tên và mã của các bạn khác được che, điểm vẫn giữ.', khoa: 'anonymizeOtherStudents', bat: Boolean(st.anonymizeOtherStudents) })}
+          ${this.hangCongTacHtml({ ten: 'Phải đăng nhập mới xem tài liệu', moTa: 'Tắt thì người chưa đăng nhập cũng mở được kho phiếu và tài liệu.', khoa: 'requireStudentLoginForDocs', id: 'toggleRequireLoginDocsSwitch', bat: this.isStudentLoginRequiredForDocs() })}
+        `)}
+
+        ${khung('fa-shield-halved', 'Giám sát khi thi', 'Áp dụng cho mọi đề, trên cả điện thoại và máy tính.', `
+          ${this.hangCongTacHtml({ ten: 'Cảnh báo khi rời màn hình', moTa: 'Học sinh chuyển sang ứng dụng khác, về màn hình chính hoặc mở đa nhiệm thì bị nhắc, và lượt thi ghi lại số lần.', khoa: 'warnOnExitExam', bat: this.isExamExitWarningEnabled() })}
+          ${this.hangCongTacHtml({ ten: 'Cảnh báo khi chụp màn hình', moTa: 'Phát còi, che đề và ghi lại khi phát hiện phím chụp màn hình hoặc thao tác ba ngón.', khoa: 'warnOnScreenshot', bat: this.isScreenshotWarningEnabled() })}
+        `)}
+
+        ${khung('fa-user-tie', 'Tài khoản của tôi', '', `
+          <form onsubmit="event.preventDefault(); App.handleAdminProfileSave();" class="space-y-3">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label for="inlineAdminFullName" class="block text-xs font-bold text-slate-700 mb-1">Tên hiển thị</label>
+                <input type="text" id="inlineAdminFullName" required value="${this.escapeHtmlAttr((this.state.admin && this.state.admin.fullName) || u.fullName)}" class="${oNhap}">
+              </div>
+              <div>
+                <label for="inlineAdminUsername" class="block text-xs font-bold text-slate-700 mb-1">Tên đăng nhập (không đổi được)</label>
+                <input type="text" id="inlineAdminUsername" readonly value="${this.escapeHtmlAttr(String((this.state.admin && this.state.admin.username) || u.username || '').toUpperCase())}" class="${oNhap} bg-slate-100 text-slate-500">
+              </div>
+            </div>
+            <div class="flex justify-end"><button type="submit" class="ui-btn ui-btn-primary"><span>Lưu tên</span></button></div>
+          </form>
+          <form onsubmit="event.preventDefault(); App.handleAdminPasswordSave();" class="space-y-3 mt-4 pt-4 border-t border-slate-200">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label for="inlineAdminOldPass" class="block text-xs font-bold text-slate-700 mb-1">Mật khẩu hiện tại</label>
+                <input type="password" id="inlineAdminOldPass" required autocomplete="current-password" class="${oNhap}">
+              </div>
+              <div>
+                <label for="inlineAdminNewPass" class="block text-xs font-bold text-slate-700 mb-1">Mật khẩu mới</label>
+                <input type="password" id="inlineAdminNewPass" required autocomplete="new-password" placeholder="Ít nhất 8 ký tự" class="${oNhap}">
+              </div>
+              <div>
+                <label for="inlineAdminConfirmPass" class="block text-xs font-bold text-slate-700 mb-1">Gõ lại mật khẩu mới</label>
+                <input type="password" id="inlineAdminConfirmPass" required autocomplete="new-password" class="${oNhap}">
+              </div>
+            </div>
+            <p class="text-[11px] text-slate-500">Đổi xong, các máy khác đang dùng tài khoản này phải đăng nhập lại.</p>
+            <div class="flex items-center justify-between gap-2">
+              <button type="button" onclick="App.showForgotPasswordHelp('admin')" class="ui-btn ui-btn-ghost"><span>Quên mật khẩu?</span></button>
+              <button type="submit" class="ui-btn ui-btn-primary"><span>Đổi mật khẩu</span></button>
+            </div>
+          </form>
+        `)}
+
+        ${khung('fa-users-gear', 'Giáo viên cùng quản lý', 'Mỗi người một tài khoản riêng để chấm bài và quản lý đề.', `
+          <div class="space-y-2">
+            ${this.getAdminAccounts().map(acc => {
+              const goc = String(acc.username || '').toUpperCase() === 'ADMIN';
+              const laToi = String(acc.username || '').toUpperCase() === String(u.username || '').toUpperCase();
+              return `
+                <div class="hang-gv">
+                  <div class="min-w-0 flex-1">
+                    <div class="font-bold text-sm text-slate-900 truncate">${this.escapeHtmlAttr(acc.fullName || acc.username)}${laToi ? ' <span class="tab-dem">Bạn</span>' : ''}${goc ? ' <span class="tab-dem">Tài khoản chính</span>' : ''}</div>
+                    <div class="text-xs text-slate-500 truncate"><span class="font-mono">${this.escapeHtmlAttr(acc.username)}</span> · ${this.escapeHtmlAttr(acc.email || this.ADMIN_RECOVERY_EMAIL)}</div>
+                    <div class="mt-1">${this.renderAccountStatusBadge('admin', acc.username)}</div>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <button type="button" onclick="App.showChangeAdminPassModal('${this.jsId(acc.username)}')" class="ui-btn ui-btn-secondary"><span>Đổi mật khẩu</span></button>
+                    ${(!goc && !laToi) ? `<button type="button" onclick="App.deleteAdminAccount('${this.jsId(acc.username)}')" class="ui-btn-icon ui-btn-danger" title="Xóa tài khoản" aria-label="Xóa tài khoản"><i class="fa-solid fa-trash"></i></button>` : ''}
+                  </div>
+                </div>`;
+            }).join('')}
+          </div>
+        `, '<button type="button" onclick="App.showAddAdminModal()" class="ui-btn ui-btn-secondary"><i class="fa-solid fa-user-plus"></i><span>Thêm giáo viên</span></button>')}
+
+        ${khung('fa-palette', 'Màu sắc và sáng tối', '', this.renderAppearanceControlsHtml('settings'))}
+      </div>`;
+  },
+
+  // Mục "Nội dung web": giáo viên tự sửa chữ, thông báo, thứ tự mục, trang riêng, liên kết mà không đụng tới mã nguồn
+  mountNoiDungTab() {
+    if (typeof document === 'undefined') return null;
+    const host = document.getElementById('noiDungMountHost');
+    if (!host) return null;
+    const mo = () => {
+      this.noiDungWeb();
+      this._trinhSuaNoiDung = NoiDung.moTrinhSua(host, {
+        noiDung: (this.state.settings && this.state.settings.noiDungWeb) || null,
+        cacMon: this._cacMonLuyenTap || [],
+        cacLop: this.getClassGroups().map(g => g.name),
+        luu: (nd) => this.luuNoiDungCaiDat('noiDungWeb', nd),
+        baoTin: (chu, kieu) => this.baoNhanh(chu, kieu),
+        hoi: (chu) => this.hoiXacNhan(chu)
+      });
+    };
+    if (this._cacMonLuyenTap || typeof ChiBankView === 'undefined') { mo(); return this._trinhSuaNoiDung; }
+    host.innerHTML = '<div class="p-8 text-center text-sm text-slate-500">Đang mở…</div>';
+    ChiBankView.fetchManifest('bank/v2/manifest.json')
+      .then(m => { this._cacMonLuyenTap = ChiBankView.subjectsOf(m).map(x => ({ key: x.key, label: x.label })); })
+      .catch(() => {})
+      .then(() => { if (document.getElementById('noiDungMountHost') === host && !this._trinhSuaNoiDung) mo(); });
+    return null;
+  },
+
   // --- HÀM CHUYỂN TAB ĐA NHIỆM CHO GIÁO VIÊN & HỌC SINH ---
+  // Đang sửa nội dung web mà chưa lưu: hỏi trước khi rời. Trả true nếu phải chờ trả lời
+  hoiTruocKhiRoi(lam) {
+    const t = this._trinhSuaNoiDung;
+    if (!t || typeof t.coThayDoi !== 'function' || !t.coThayDoi()) return false;
+    this.confirmDialog('Phần đang sửa chưa được lưu. Rời đi sẽ mất các thay đổi này.', () => {
+      this.unmountChiBankIfNeeded();
+      lam();
+    }, { title: 'Bỏ thay đổi chưa lưu?', confirmText: 'Bỏ thay đổi', cancelText: 'Ở lại sửa tiếp' });
+    return true;
+  },
+
   setAdminMainTab(tab) {
+    if (tab !== 'noidung' && this.hoiTruocKhiRoi(() => this.setAdminMainTab(tab))) return;
     this.unmountChiBankIfNeeded();
     this.state.activeSubmissionDetailId = null;
     this.state.currentDetailSubId = null;
@@ -15871,6 +14734,7 @@ const App = {
     this.unmountChiBankIfNeeded();
     this.state.activeSubmissionDetailId = null;
     this.state.currentDetailSubId = null;
+    this._mucTuMo = null;
     this.state.studentMainTab = tab;
     this.render();
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -15878,6 +14742,11 @@ const App = {
 
   // --- NGÂN HÀNG CHI-BANK & XEM CÂU HỎI MST ---
   unmountChiBankIfNeeded() {
+    this._khungMo = null;
+    if (this._trinhSuaNoiDung) {
+      try { this._trinhSuaNoiDung.destroy(); } catch (_) {}
+      this._trinhSuaNoiDung = null;
+    }
     if (this._activeChiBankInstance && typeof this._activeChiBankInstance.destroy === 'function') {
       try { this._activeChiBankInstance.destroy(); } catch (_) {}
     }
@@ -15889,6 +14758,7 @@ const App = {
     const host = document.getElementById('chiBankMountHost');
     if (!host) return null;
     this.unmountChiBankIfNeeded();
+    if (typeof SuaCau !== 'undefined') SuaCau.dat((this.state.settings && this.state.settings.suaLuyenTap) || null);
     const view = isAdmin ? (typeof ChiBankView === 'undefined' ? null : ChiBankView) : (typeof PracticeView === 'undefined' ? null : PracticeView);
     if (!view || typeof view.mount !== 'function') {
       host.innerHTML = '<div class="p-8 text-center text-sm text-slate-500">Chưa tải đủ trang. Vui lòng tải lại.</div>';
@@ -15896,7 +14766,9 @@ const App = {
     }
     if (!isAdmin) {
       const u = this.state.currentUser || {};
+      const lt = this.noiDungWeb().luyenTap || {};
       this._activeChiBankInstance = view.mount(host, {
+        mon: { an: lt.an || [], ten: lt.ten || {}, thuTu: lt.thuTu || [] },
         manifestUrl: 'bank/v2/manifest.json',
         figBaseUrl: 'bank/figs',
         userKey: u.studentId || 'xem-truoc',
@@ -15909,6 +14781,11 @@ const App = {
       figBaseUrl: 'bank/figs',
       allowBasket: true,
       showSolutionsDefault: false,
+      suaCau: {
+        luu: (d) => this.luuNoiDungCaiDat('suaLuyenTap', d),
+        baoTin: (chu, kieu) => this.baoNhanh(chu, kieu),
+        hoi: (chu) => this.hoiXacNhan(chu)
+      },
       onPublishExam: (assembledExam) => this.publishExamFromChiBank(assembledExam)
     });
     return this._activeChiBankInstance;
@@ -16129,6 +15006,11 @@ const App = {
     const exam = this.state.exams.find(e => e.id === examId);
     if (!exam) return;
     const isStudent = this.state.currentUser && this.state.currentUser.role === 'student';
+    const daNop = !isStudent || this.state.submissions.some(s => s.studentId === this.state.currentUser.studentId && s.examId === examId);
+    if (!daNop) {
+      this.notify('Em làm và nộp đề này trước, sau đó mới xem lại câu hỏi được.', 'info', 'Chưa làm đề này');
+      return;
+    }
     const allowSolutions = !isStudent || (exam.allow_view_answers !== false && this.state.settings?.allowStudentViewAnswers !== false);
     try {
       const qs = await this.loadExamQuestions(exam);
@@ -16538,94 +15420,50 @@ const App = {
           const catMeta = this.getExamCategoryMeta(ex.category || this.inferExamCategory(ex));
           const isLocalOnly = this.hasLocalOnlyPdf(ex);
 
+          const soCau = ['part1', 'part2', 'part3', 'part4'].reduce((n, p) => n + (Array.isArray(ex[p]) ? ex[p].length : 0), 0) || ex.questions_count || 0;
           return `
-            <div class="rounded-2xl border border-slate-200 bg-white hover:border-indigo-300 hover:shadow-md transition flex flex-col justify-between p-5 space-y-3.5">
-              <div class="space-y-2.5">
-                <div class="flex items-center justify-between gap-2">
-                  <div class="flex items-center flex-wrap gap-1.5">
-                    <span class="px-2.5 py-0.5 rounded-lg text-xs font-extrabold bg-indigo-600 text-white">Khối ${ex.grade || 12}</span>
-                    <span class="px-2 py-0.5 rounded-lg text-[11px] font-bold border inline-flex items-center gap-1 ${catMeta.badge}">
-                      <i class="fa-solid ${catMeta.icon}"></i><span>${catMeta.label}</span>
-                    </span>
-                    <span class="px-2.5 py-0.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200">${ex.roundLabel || 'Đợt 1'}</span>
-                    <span class="px-2 py-0.5 rounded-lg text-[11px] font-mono font-semibold bg-slate-50 text-slate-500 border border-slate-200">${ex.id}</span>
-                    <span class="text-xs text-slate-500 font-medium inline-flex items-center"><i class="fa-regular fa-clock mr-1 text-slate-400"></i>${ex.time_minutes || 90}p</span>
-                    ${isLocalOnly
-                      ? `<span class="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 inline-flex items-center gap-1" title="Hệ thống đang tự động lưu file PDF đề thi này lên máy chủ đám mây"><i class="fa-solid fa-spinner fa-spin text-[10px]"></i><span>Đang lưu Server</span></span>`
-                      : `<span class="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1" title="Đã tự động lưu trên máy chủ đám mây, học sinh xem ngay trên mọi điện thoại"><i class="fa-solid fa-cloud-arrow-up text-[10px]"></i><span>Đã lưu Server</span></span>`}
-                  </div>
-                  <button onclick="App.toggleExamActive('${ex.id}')" class="px-2.5 py-1 rounded-full text-[11px] font-bold transition inline-flex items-center gap-1.5 cursor-pointer shrink-0 ${ex.is_active ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100' : 'bg-slate-100 text-slate-500 border border-slate-200 hover:bg-slate-200'}" title="Bấm để Đóng / Mở đề thi">
-                    <span class="w-1.5 h-1.5 rounded-full ${ex.is_active ? 'bg-emerald-500' : 'bg-slate-400'}"></span>
-                    <span>${ex.is_active ? 'Đang mở' : 'Đã đóng'}</span>
-                  </button>
-                </div>
-
-                <!-- Vùng bấm trực tiếp vào đề thi để cấu hình Phân quyền / Khối / Loại đề / Đợt -->
-                <div onclick="App.showExamAccessModal('${ex.id}')" class="group cursor-pointer rounded-xl p-2.5 -mx-2.5 hover:bg-indigo-50/50 transition" title="Bấm vào đề thi để phân quyền ai được thi, đổi khối lớp, phân loại đề hoặc đợt thi">
-                  <div class="flex items-start justify-between gap-2">
-                    <h4 class="font-bold text-slate-900 group-hover:text-indigo-700 text-sm sm:text-base leading-snug line-clamp-2 transition">${ex.title}</h4>
-                    <span class="text-indigo-600 opacity-60 group-hover:opacity-100 transition text-xs shrink-0 mt-0.5"><i class="fa-solid fa-sliders"></i></span>
-                  </div>
-
-                  <div class="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
-                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border font-bold ${accessBadgeClass}">
-                      <i class="fa-solid ${accessIcon}"></i><span>${accessLabel}</span>
-                    </span>
-                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-50 text-slate-600 border border-slate-200 font-mono">
-                      P1:${ex.part1 ? ex.part1.length : 0} • P2:${ex.part2 ? ex.part2.length : 0} • P3:${ex.part3 ? ex.part3.length : 0}${ex.part4 && ex.part4.length > 0 ? ` • P4:${ex.part4.length} TL` : ''} • ${GradingSystem.computeExamMaxSummary(ex).maxTotal}đ
-                    </span>
-                  </div>
-
-                  <div class="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
-                    <div class="truncate text-slate-600 bg-red-50/50 border border-red-100 rounded-lg px-2 py-1" title="File đề: ${qFile}">
-                      <i class="fa-solid fa-file-pdf text-red-500 mr-1"></i><span class="text-slate-400">Đề:</span> <strong class="font-mono text-slate-700">${qFile}</strong>
-                    </div>
-                    <div class="truncate text-slate-600 bg-emerald-50/50 border border-emerald-100 rounded-lg px-2 py-1" title="File đáp án: ${sFile || 'Chưa có'}">
-                      <i class="fa-solid fa-file-shield text-emerald-600 mr-1"></i><span class="text-slate-400">ĐA:</span> <strong class="font-mono text-slate-700">${sFile || 'Chưa có'}</strong>
-                    </div>
-                  </div>
-                </div>
+            <div class="the-de">
+              <div class="flex items-start justify-between gap-2">
+                <button type="button" onclick="App.showExamAccessModal('${ex.id}')" class="the-de-ten" title="Sửa thông tin và quyền thi">
+                  <span class="line-clamp-2">${this.escapeHtmlAttr(ex.title)}</span>
+                </button>
+                <button type="button" onclick="App.toggleExamActive('${ex.id}')" class="tt-de${ex.is_active ? ' mo' : ''}" title="${ex.is_active ? 'Bấm để đóng đề' : 'Bấm để mở đề'}">
+                  <span></span>${ex.is_active ? 'Đang mở' : 'Đã đóng'}
+                </button>
               </div>
-
-              <!-- Các nút thao tác sắp xếp gọn gàng theo lưới cân đối không tràn trên điện thoại -->
-              <div class="pt-3 border-t border-slate-100 space-y-2">
-                <div class="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-3 gap-2">
-                  <button type="button" onclick="App.previewAdminPdf('${ex.id}')" class="ui-btn bg-red-50 hover:bg-red-100 border border-red-200 text-red-700" title="Xem trực tiếp file PDF đề thi">
-                    <i class="fa-solid fa-file-pdf shrink-0"></i><span>Xem PDF Đề</span>
-                  </button>
-                  ${this.hasStructuredQuestions(ex) ? `
-                    <button type="button" onclick="App.previewExamQuestionsMst('${ex.id}')" class="ui-btn bg-[#0a5149] hover:bg-[#063630] text-white shadow-2xs" title="Xem từng câu hỏi chuẩn MST với KaTeX & lời giải">
-                      <i class="fa-solid fa-layer-group shrink-0"></i><span>Xem câu hỏi (MST)</span>
-                    </button>
-                  ` : `
-                    <button type="button" onclick="App.triggerExamQuickTexUpload('${ex.id}')" class="ui-btn bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800" title="Tải file .tex để bóc tách và xem từng câu hỏi chuẩn MST">
-                      <i class="fa-solid fa-file-code shrink-0"></i><span>Tải .tex xem MST</span>
-                    </button>
-                  `}
-                  ${ex.solution_pdf_url ? `
-                    <button type="button" onclick="App.previewAdminSolutionPdf('${ex.id}')" class="xs:col-span-2 sm:col-span-1 ui-btn bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700" title="Xem trực tiếp file PDF đáp án và lời giải">
-                      <i class="fa-solid fa-file-shield shrink-0"></i><span>PDF Đáp Án</span>
-                    </button>
-                  ` : `
-                    <button type="button" onclick="App.showUpdatePdfModal('${ex.id}')" class="xs:col-span-2 sm:col-span-1 ui-btn bg-slate-50 hover:bg-slate-100 border border-dashed border-slate-300 text-slate-600">
-                      <i class="fa-solid fa-cloud-arrow-up shrink-0"></i><span>Up PDF ĐA</span>
-                    </button>
-                  `}
-                </div>
-                <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-2">
-                  <button type="button" onclick="App.showExamAccessModal('${ex.id}')" class="ui-btn bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700" title="Chọn ai được phép thi đề này">
-                    <i class="fa-solid fa-user-check shrink-0"></i><span>Phân quyền</span>
-                  </button>
-                  <button type="button" onclick="App.toggleExamViewAnswers('${ex.id}')" class="ui-btn ${ex.allow_view_answers !== false ? 'bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700' : 'bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-700'}" title="Bật/Tắt cho phép học sinh xem đáp án & lời giải PDF">
-                    <i class="fa-solid ${ex.allow_view_answers !== false ? 'fa-eye' : 'fa-eye-slash'} shrink-0"></i><span>${ex.allow_view_answers !== false ? 'Mở ĐA' : 'Khóa ĐA'}</span>
-                  </button>
-                  <button type="button" onclick="App.showUpdatePdfModal('${ex.id}')" class="ui-btn bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700" title="Cập nhật file PDF đề thi, lời giải và bảng đáp án chấm điểm">
-                    <i class="fa-solid fa-file-arrow-up shrink-0"></i><span>PDF &amp; ĐA</span>
-                  </button>
-                  <button type="button" onclick="App.deleteExam('${ex.id}')" class="ui-btn bg-red-50 hover:bg-red-100 border border-red-100 text-red-600" title="Xóa đề thi này">
-                    <i class="fa-solid fa-trash-can shrink-0"></i><span>Xóa</span>
-                  </button>
-                </div>
+              <div class="the-de-tt">
+                <span class="nhan-de ${catMeta.badge}">${catMeta.label}</span>
+                <span>Khối ${ex.grade || 12}</span>
+                <span>${this.escapeHtmlAttr(ex.roundLabel || 'Đợt 1')}</span>
+                <span>${ex.time_minutes || 90} phút</span>
+                <span>${soCau} câu</span>
+                <span title="Mã đề" class="font-mono">${ex.id}</span>
+              </div>
+              <div class="the-de-tt">
+                <span title="Ai được thi"><i class="fa-solid ${accessIcon}"></i> ${this.escapeHtmlAttr(accessLabel)}</span>
+                <span class="${qFile === 'Chưa có' ? 'thieu' : ''}" title="${this.escapeHtmlAttr(qFile)}"><i class="fa-solid fa-file-pdf"></i> ${qFile === 'Chưa có' ? 'Chưa có tệp đề' : 'Có tệp đề'}</span>
+                <span class="${sFile ? '' : 'thieu'}" title="${this.escapeHtmlAttr(sFile)}"><i class="fa-solid fa-file-circle-check"></i> ${sFile ? 'Có tệp đáp án' : 'Chưa có tệp đáp án'}</span>
+                <span><i class="fa-solid ${ex.allow_view_answers !== false ? 'fa-eye' : 'fa-eye-slash'}"></i> ${ex.allow_view_answers !== false ? 'Cho xem đáp án' : 'Khóa đáp án'}</span>
+                ${isLocalOnly ? '<span class="thieu"><i class="fa-solid fa-spinner fa-spin"></i> Đang gửi tệp lên máy chủ</span>' : ''}
+              </div>
+              <div class="the-de-nut">
+                <button type="button" onclick="App.previewAdminPdf('${ex.id}')" class="ui-btn ui-btn-secondary"><i class="fa-solid fa-file-pdf"></i><span>Xem đề</span></button>
+                ${this.hasStructuredQuestions(ex)
+                  ? `<button type="button" onclick="App.previewExamQuestionsMst('${ex.id}')" class="ui-btn ui-btn-secondary"><i class="fa-solid fa-list-ol"></i><span>Xem câu hỏi</span></button>`
+                  : `<button type="button" onclick="App.triggerExamQuickTexUpload('${ex.id}')" class="ui-btn ui-btn-secondary" title="Chọn tệp .tex để tách thành từng câu hỏi"><i class="fa-solid fa-file-code"></i><span>Nạp tệp .tex</span></button>`}
+                <button type="button" onclick="App.showExamAccessModal('${ex.id}')" class="ui-btn ui-btn-secondary"><i class="fa-solid fa-pen"></i><span>Sửa, phân quyền</span></button>
+                ${this.menuThaHtml({
+                  ten: 'Việc khác với đề này',
+                  lop: 'ui-btn-icon ui-btn-secondary',
+                  nut: '<i class="fa-solid fa-ellipsis"></i>',
+                  muc: [
+                    ex.solution_pdf_url ? { icon: 'fa-file-circle-check', chu: 'Xem tệp đáp án', lam: `App.previewAdminSolutionPdf('${ex.id}')` } : null,
+                    { icon: 'fa-file-arrow-up', chu: ex.solution_pdf_url ? 'Thay tệp, sửa đáp án' : 'Thêm tệp đáp án, sửa đáp án', lam: `App.showUpdatePdfModal('${ex.id}')` },
+                    { icon: ex.allow_view_answers !== false ? 'fa-eye-slash' : 'fa-eye', chu: ex.allow_view_answers !== false ? 'Khóa đáp án với học sinh' : 'Cho học sinh xem đáp án', lam: `App.toggleExamViewAnswers('${ex.id}')` },
+                    '-',
+                    { icon: 'fa-trash-can', chu: 'Xóa đề', nguyHiem: true, lam: `App.deleteExam('${ex.id}')` }
+                  ]
+                })}
               </div>
             </div>
           `;

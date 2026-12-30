@@ -45,6 +45,22 @@
 
   function bank() { return root.ChiBankView || require('./chibank_view.js'); }
 
+  /**
+   * Ẩn, đổi tên, đổi thứ tự môn theo cài đặt của giáo viên: {an: [mã môn], ten: {mã: tên}, thuTu: [mã]}.
+   * Ẩn hết thì vẫn giữ lại môn đầu, trừ khi duocHet (danh sách đề có thể trống).
+   */
+  function chonMon(list, mon, duocHet) {
+    const m = mon && typeof mon === 'object' ? mon : {};
+    const thuTu = Array.isArray(m.thuTu) ? m.thuTu : [], an = Array.isArray(m.an) ? m.an : [];
+    const cho = function (x) { const i = thuTu.indexOf(x.key); return i < 0 ? thuTu.length : i; };
+    const xep = list.map(function (x) {
+      const ten = m.ten && Object.prototype.hasOwnProperty.call(m.ten, x.key) && typeof m.ten[x.key] === 'string' ? m.ten[x.key].trim() : '';
+      return ten ? Object.assign({}, x, { label: ten, doiTen: true }) : x;
+    }).sort(function (a, b) { return cho(a) - cho(b); });
+    const hien = xep.filter(function (x) { return an.indexOf(x.key) < 0; });
+    return hien.length || duocHet ? hien : xep.slice(0, 1);
+  }
+
   /** Mục lục của một môn → [{key, label, count, groups: [{label, chapters: [{key, label, count, lessons: [{key, label, count, topics}]}]}]}] */
   function buildMenu(manifest, monKey) {
     const kids = bank().inOrder;
@@ -272,7 +288,7 @@
 
   /**
    * @param {HTMLElement} container
-   * @param {{manifestUrl?: string, figBaseUrl?: string, userKey?: string, grade?: number}} [opts]
+   * @param {{manifestUrl?: string, figBaseUrl?: string, userKey?: string, grade?: number, mon?: {an?: string[], ten?: object, thuTu?: string[]}}} [opts]
    */
   function mount(container, opts) {
     if (!container) return null;
@@ -298,6 +314,11 @@
       });
     }
     const st = _memory.get(userKey);
+    // Giáo viên vừa sửa câu hoặc đổi cài đặt môn: dựng lại mục lục và tải lại, giữ nguyên chỗ đang đứng
+    const dau = (root.SuaCau && root.SuaCau.phien ? root.SuaCau.phien() : 0) + '|' + JSON.stringify(o.mon || null);
+    if (st.dau !== dau) { st.dau = dau; st.menu = null; st.manifest = null; }
+    function cacMon() { return chonMon(Bank.subjectsOf(st.manifest), o.mon); }
+    function cacMonDe() { return chonMon((st.papers && st.papers.mon) || [], o.mon, true); }
     const done = store.get('ketqua', {});
     // Cách sắp xếp, hiển thị: nhớ cho lần sau
     const look = Object.assign({ sort: 'bai', size: 10, psort: 'moi', pview: 'the' }, store.get('hienthi', {}));
@@ -353,9 +374,9 @@
 
     function renderMenu() {
       if (!st.menu) { treeEl.innerHTML = ''; return; }
-      const mons = Bank.subjectsOf(st.manifest);
+      const mons = cacMon();
       $('[data-lt-subjects]').innerHTML = mons.length < 2 ? '' : mons.map(function (m) {
-        return '<button type="button" class="mst-chip-btn' + (m.key === st.mon ? ' is-active' : '') + '" aria-pressed="' + (m.key === st.mon) + '" title="' + m.count + ' câu" data-lt-mon="' + esc(m.key) + '">' + esc(m.label.replace(/ – .*$| và phân tích số liệu$/, '')) + '</button>';
+        return '<button type="button" class="mst-chip-btn' + (m.key === st.mon ? ' is-active' : '') + '" aria-pressed="' + (m.key === st.mon) + '" title="' + m.count + ' câu" data-lt-mon="' + esc(m.key) + '">' + esc(m.doiTen ? m.label : m.label.replace(/ – .*$| và phân tích số liệu$/, '')) + '</button>';
       }).join('');
       const phrase = fold(st.menuQuery).trim().replace(/\s+/g, ' ');
       const hit = function (n) { return fold(n.label).indexOf(phrase) >= 0; };
@@ -385,7 +406,7 @@
 
     function scopeLabel() {
       if (st.paper) return st.paper.ten;
-      const m = Bank.subjectsOf(st.manifest).find(function (x) { return x.key === st.mon; });
+      const m = cacMon().find(function (x) { return x.key === st.mon; });
       return (m ? [m] : []).concat(findPath(st.menu || [], st.sel)).map(function (n) { return n.label; }).join(' › ') +
         (st.year ? ' · ' + (st.year === '-' ? 'chưa rõ năm' : 'năm học ' + yearText(Number(st.year))) : '');
     }
@@ -625,7 +646,8 @@
         return;
       }
       const f = st.pf;
-      const mons = st.papers.mon || [];
+      const mons = cacMonDe();
+      if (!mons.some(function (m) { return m.key === f.mon; })) { f.mon = mons.length ? mons[0].key : '-'; f.ki = ''; }
       const lops = GRADES.map(function (g) { return g[1]; }).filter(function (g) { return st.papers.some(function (p) { return p.mon === f.mon && p.lop === g; }); });
       if (lops.length && lops.indexOf(f.lop) < 0) f.lop = lops[0];
       const chip = function (name, v, label) {
@@ -695,7 +717,43 @@
       st.paperBusy = '';
       if (!alive || st.view !== from) return null;
       if (from === 'papers') paintPapers();
-      return qs && { paper: p, questions: qs };
+      return qs && { paper: demDe(p, qs), questions: qs };
+    }
+
+    /** Đề có câu bị ẩn hoặc sửa thì số câu ghi trên thẻ đề phải theo câu thật */
+    function demDe(p, qs) {
+      const n = ['TN', 'DS', 'TLN', 'TL'].map(function (t) { return qs.filter(function (q) { return typeOf(q) === t; }).length; });
+      const cham = qs.filter(canGrade).length;
+      if (n.join() === p.n.join() && cham === p.cham) return p;
+      const moi = Object.assign({}, p, { n: n, cham: cham });
+      const i = st.papers ? st.papers.indexOf(p) : -1;
+      if (i >= 0) {
+        const mon = st.papers.mon;
+        st.papers = st.papers.slice(); // danh sách gốc dùng chung, không ghi vào
+        st.papers.mon = mon;
+        st.papers[i] = moi;
+        if (st.view === 'papers') paintPapers();
+      }
+      return moi;
+    }
+
+    /** Lấy lại đề đang làm từng câu sau khi giáo viên sửa câu */
+    async function napDe() {
+      const id = ++loadId;
+      st.loading = true;
+      st.error = '';
+      render();
+      try {
+        const qs = await Bank.loadPaper(baseDir, st.paper);
+        if (!alive || id !== loadId) return;
+        st.questions = qs;
+        st.paper = demDe(st.paper, qs);
+      } catch (_) {
+        if (!alive || id !== loadId) return;
+        st.error = 'Không tải được đề. Kiểm tra mạng rồi thử lại.';
+      }
+      st.loading = false;
+      render();
     }
 
     async function practisePaper(id) {
@@ -714,7 +772,7 @@
     async function examPaper(id) {
       if (st.exam) { go('exam'); return; }
       const got = await fetchPaper(id);
-      if (got && !st.exam) beginExam(got.questions, got.paper.phut, got.paper.ten, got.paper.id);
+      if (got && !st.exam && got.questions.length) beginExam(got.questions, got.paper.phut, got.paper.ten, got.paper.id);
     }
 
     function availability() {
@@ -976,7 +1034,17 @@
         const manifest = await Bank.fetchManifest(manifestUrl);
         if (!alive) return;
         st.manifest = manifest;
-        await openSubject(st.mon);
+        const mons = cacMon();
+        const conMon = mons.some(function (m) { return m.key === st.mon; });
+        if (!conMon) { st.mon = mons[0].key; st.sel = ''; }
+        if (st.paper && !cacMonDe().some(function (m) { return m.key === st.paper.mon; })) st.paper = null;
+        // Mở lại đúng mục đang xem nếu mục đó còn
+        const menu = buildMenu(manifest, st.mon);
+        const cuoi = st.sel ? findPath(menu, st.sel).pop() : null;
+        if (!cuoi || cuoi.key !== st.sel) { await openSubject(st.mon); return; }
+        st.menu = menu;
+        renderMenu();
+        await (st.paper ? napDe() : load());
       } catch (_) {
         if (!alive) return;
         st.loading = false;
@@ -1016,7 +1084,7 @@
         renderMenu();
       },
       'close-all': function () { st.open = {}; renderMenu(); },
-      retry: function () { if (st.menu) load(); else boot(); },
+      retry: function () { if (!st.menu) boot(); else if (st.paper) napDe(); else load(); },
       papers: openPapers,
       'more-papers': function () { st.paperMax += PAPER_STEP; paintPapers(); },
       'by-topic': function () {
@@ -1147,6 +1215,9 @@
       }
     }
 
+    // Menu chọn của trang chính (thay cho menu của trình duyệt) chỉ báo bằng change, không có input
+    function onChange(ev) { if (ev.target.hasAttribute('data-lt-set')) onInput(ev); }
+
     function onKey(ev) {
       if (ev.key === 'Escape' && st.drawer) { actions.drawer(); return; }
       if (ev.key === 'Enter' && ev.target.hasAttribute('data-mst-sa-input') && st.view === 'practice') {
@@ -1159,6 +1230,7 @@
 
     container.addEventListener('click', onClick);
     container.addEventListener('input', onInput);
+    container.addEventListener('change', onChange);
     container.addEventListener('keydown', onKey);
 
     // Tải lại trang giữa lúc thi: lấy lại đề và câu trả lời đã lưu
@@ -1171,7 +1243,7 @@
     }
     if (st.menu) {
       renderMenu();
-      if (!st.paper && (st.loading || st.error)) load(); else render();
+      if (st.loading || st.error) { if (st.paper) napDe(); else load(); } else render();
     } else {
       boot();
     }
@@ -1186,13 +1258,14 @@
         clearInterval(timer);
         container.removeEventListener('click', onClick);
         container.removeEventListener('input', onInput);
+        container.removeEventListener('change', onChange);
         container.removeEventListener('keydown', onKey);
       }
     };
   }
 
   return {
-    mount: mount, buildMenu: buildMenu, findPath: findPath, matchesKey: matchesKey,
+    mount: mount, chonMon: chonMon, buildMenu: buildMenu, findPath: findPath, matchesKey: matchesKey,
     canGrade: canGrade, gradeOne: gradeOne, gradeExam: gradeExam, pickExam: pickExam, filterPapers: filterPapers,
     sortPapers: sortPapers, sortQuestions: sortQuestions, cohort: cohort,
     forget: function () { _memory.clear(); }

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'khao-thi-toan-shell-v43';
+const CACHE_NAME = 'khao-thi-toan-shell-v44';
 const PDF_CACHE_NAME = 'khao-thi-pdfs-v1';
 const BANK_CACHE_NAME = 'khao-thi-kho-cau-hoi-v1';
 const BANK_CACHE_MAX = 1500;
@@ -8,6 +8,7 @@ const SHELL_ASSETS = [
   './manifest.webmanifest',
   './css/app.css',
   './css/mst_bank.css',
+  './css/noi_dung.css',
   './js/pdf_storage.js',
   './js/grading.js',
   './js/exam_data.js',
@@ -16,6 +17,8 @@ const SHELL_ASSETS = [
   './js/tex_question_parser.js',
   './js/latex_engine.js',
   './js/math_renderer.js',
+  './js/noi_dung.js',
+  './js/sua_cau.js',
   './js/chibank_view.js',
   './js/practice_view.js',
   './js/kt_api.js',

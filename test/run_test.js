@@ -1768,7 +1768,7 @@ async function dongMayChu() {
   const appJsLatest = fs.readFileSync(path.join(__dirname, '..', 'js', 'app.js'), 'utf8');
 
   assert.ok(/screens\s*:\s*\{\s*xs\s*:\s*['"]375px['"]/.test(indexHtmlSrc), 'index.html must define Tailwind xs: 375px breakpoint');
-  assert.ok(swSrc.includes("khao-thi-toan-shell-v43"), 'sw.js must bump shell cache to v43');
+  assert.ok(swSrc.includes("khao-thi-toan-shell-v44"), 'sw.js must bump shell cache to v44');
   assert.ok(cssSrc.includes('max-width: calc(100vw - 1rem)') && cssSrc.includes('max-width: min(100%, calc(100vw - 1.5rem))'), 'app.css must constrain popovers and modals within mobile viewport');
   assert.ok(cssSrc.includes(':where([id$="Modal"].fixed.inset-0:not(#previewPdfModal), #appSystemDialog.fixed.inset-0) > div'), 'app.css must use zero-specificity :where() fallback so desktop .max-w-* classes on modals are never overridden');
   assert.ok(cssSrc.includes('max-height: calc(100dvh'), 'app.css must constrain modal card height within viewport');
@@ -2177,8 +2177,10 @@ async function dongMayChu() {
   const adminToolbarHtml = App.renderWorksheetViewToolbarHtml('admin', adminTreeItems, adminTreeGrouped);
   const adminTreeHtml = App.renderCurriculumTreeHtml({ scope: 'admin', items: adminTreeItems });
 
-  assert.ok(adminToolbarHtml.includes('+ Chương') && adminToolbarHtml.includes('+ Bài Học') && adminToolbarHtml.includes('+ Thêm Dạng'), 'Admin toolbar must include + Chương, + Bài Học, + Thêm Dạng buttons');
-  assert.ok(adminToolbarHtml.includes('Xem Như Học Sinh'), 'Admin toolbar must include Xem Như Học Sinh button');
+  assert.ok(['add-chapter', 'add-lesson', 'add-item'].every(m => adminToolbarHtml.includes(`mode: '${m}'`)), 'Admin toolbar must offer adding a chapter, a lesson and a topic');
+  const adminHeader32 = { innerHTML: '' };
+  App.renderAdminDashboard(adminHeader32);
+  assert.ok(adminHeader32.innerHTML.includes('Xem như học sinh'), 'Admin header must include the view-as-student button');
   assert.ok(adminTreeHtml.includes('Sửa tên Chương') && adminTreeHtml.includes('+ Thêm Bài') && adminTreeHtml.includes('Sửa tên Bài'), 'Admin tree view must include chapter & lesson rename/add buttons');
   assert.ok(adminTreeHtml.includes('Up File') && adminTreeHtml.includes('Sửa tên') && adminTreeHtml.includes('triggerQuickTreeUpload'), 'Admin tree leaf must include Up File & Sửa tên buttons');
 
@@ -2259,7 +2261,7 @@ async function dongMayChu() {
   assert.strictEqual(App.isStudentAllowedGradeCurriculum(11), true, 'ALL preview unlocks Grade 11');
   assert.strictEqual(App.isStudentAllowedGradeCurriculum(10), true, 'ALL preview unlocks Grade 10');
   const previewBannerHtml = App.renderTeacherPreviewBannerHtml();
-  assert.ok(previewBannerHtml.includes('Quay Lại Trang Giáo Viên'), 'Preview banner must render button to return to Teacher Portal');
+  assert.ok(previewBannerHtml.includes('Về trang giáo viên'), 'Preview banner must render button to return to Teacher Portal');
 
   // Quay lại Trang Giáo Viên chỉ với 1 chạm (không cần đăng nhập lại)
   App.toggleAdminStudentViewMode(false);
@@ -2381,7 +2383,7 @@ async function dongMayChu() {
     stuReadingPortal.innerHTML.includes('id="studentTabReadingsBtn"') &&
     stuReadingPortal.innerHTML.includes('id="studentReadingLibrarySection"') &&
     stuReadingPortal.innerHTML.includes('Sổ Tay Công Thức Tích Phân &amp; Oxyz Tự Đọc') &&
-    stuReadingPortal.innerHTML.includes('BTVN &amp; Chuyên Đề'),
+    stuReadingPortal.innerHTML.includes('id="studentTabHomeworksBtn"'),
     'Student portal must render separate Tài Liệu Tự Đọc tab & library distinct from BTVN & Chuyên Đề'
   );
 
@@ -2393,9 +2395,14 @@ async function dongMayChu() {
     admReadingPortal.innerHTML.includes('id="adminTabReadingsBtn"') &&
     admReadingPortal.innerHTML.includes('id="adminReadingLibrarySection"') &&
     admReadingPortal.innerHTML.includes('id="openAddReadingDocBtn"') &&
-    admReadingPortal.innerHTML.includes('Gửi Tài Liệu Tự Đọc'),
-    'Admin dashboard must render separate Tài Liệu Tự Đọc tab with Gửi Tài Liệu Tự Đọc action'
+    admReadingPortal.innerHTML.includes('Gửi tài liệu'),
+    'Admin dashboard must render separate Tài Liệu Tự Đọc tab with Gửi tài liệu action'
   );
+
+  // 34.4 Nút nào cũng phải gọi vào hàm có thật
+  const appSrc34 = fs.readFileSync(path.join(__dirname, '..', 'js', 'app.js'), 'utf8');
+  const hamThieu = [...new Set([...appSrc34.matchAll(/App\.([A-Za-z_]\w{2,})\(/g)].map(m => m[1]))].filter(ten => typeof App[ten] !== 'function');
+  assert.deepStrictEqual(hamThieu, [], 'Every App.xxx() used by a button must exist');
 
   console.log('[OK] Test 34 Passed: Separated Self-Reading Documents vs Curriculum Topics verified 100%.');
 
@@ -2481,15 +2488,15 @@ async function dongMayChu() {
   const html36 = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 
   // 36.1 Kiểm tra sw.js: shell v40, precache no-cache, skipWaiting(), clients.claim()
-  assert.ok(sw36.includes("khao-thi-toan-shell-v43"), 'sw.js must use khao-thi-toan-shell-v43');
+  assert.ok(sw36.includes("khao-thi-toan-shell-v44"), 'sw.js must use khao-thi-toan-shell-v44');
   assert.ok(/new\s+Request\([^)]*cache\s*:\s*['"]no-cache['"]/.test(sw36), 'sw.js install precache must use new Request(..., { cache: "no-cache" })');
   assert.ok(sw36.includes('self.skipWaiting()'), 'sw.js must call self.skipWaiting()');
   assert.ok(sw36.includes('self.clients.claim()'), 'sw.js must call self.clients.claim()');
 
-  // 36.2 Kiểm tra index.html cache-bust: css/app.css giữ bản 20261217b, các tệp vừa đổi phải có số phiên bản mới
-  assert.ok(html36.includes('css/app.css?v=20261217b'), 'index.html must load css/app.css?v=20261217b');
-  ['math_renderer', 'chibank_view', 'practice_view', 'app'].forEach(f => {
-    assert.ok(html36.includes(`js/${f}.js?v=20261226${/chibank|practice/.test(f) ? 'f' : 'c'}`), `index.html must load js/${f}.js?v=20261226${/chibank|practice/.test(f) ? 'f' : 'c'}`);
+  // 36.2 Kiểm tra index.html cache-bust: các tệp vừa đổi phải có số phiên bản mới
+  assert.ok(html36.includes('css/app.css?v=20261230a'), 'index.html must load css/app.css?v=20261230a');
+  ['noi_dung', 'sua_cau', 'chibank_view', 'practice_view', 'app'].forEach(f => {
+    assert.ok(html36.includes(`js/${f}.js?v=20261230a`), `index.html must load js/${f}.js?v=20261230a`);
   });
   ['seed_data', 'kt_api', 'kt_accounts'].forEach(f => {
     assert.ok(html36.includes(`js/${f}.js?v=20261225b`), `index.html must load js/${f}.js?v=20261225b`);
