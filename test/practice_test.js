@@ -153,7 +153,7 @@ assert.ok(papers.length > 300, 'Có đủ đề');
 ['toan', 'anh', 'khtn', 'li', 'hoa', 'sinh', 'su', 'dia'].forEach((k) => assert.ok(papers.some((p) => p.mon === k), 'Có đề môn ' + k));
 assert.strictEqual(new Set(papers.map((p) => p.id)).size, papers.length);
 assert.strictEqual(new Set(papers.map((p) => [p.ten, p.ki, p.lop, p.nam].join('|'))).size, papers.length, 'Tên đề không trùng nhau');
-assert.strictEqual(fs.readdirSync(path.join(goc, 'bank/v2/d')).length, papers.length, 'Không có tệp đề thừa');
+assert.strictEqual(fs.readdirSync(path.join(goc, 'bank/v2/d')).filter((f) => !/^dg-/.test(f)).length, papers.length, 'Không có tệp đề thừa');
 const khoCau = new Map(all.map((q) => [q.id, q]));
 let cauDe = 0;
 for (const p of papers) {
@@ -180,6 +180,40 @@ for (const p of papers) {
     assert.ok(!m, 'Lộ mã lệnh ' + (m && m[0]) + ' ở câu ' + q.id);
   });
 }
+// 8b. Đề đánh giá năng lực: đủ câu từng phần, câu nào cũng chấm được, không lặp giữa các đề cùng kì thi
+const dg = await Bank.loadDgnl('bank/v2');
+assert.deepStrictEqual(dg.ky.map((k) => k.key), ['HSA', 'VACT', 'TSA']);
+assert.strictEqual(fs.readdirSync(path.join(goc, 'bank/v2/d')).filter((f) => /^dg-/.test(f)).length, dg.de.length, 'Không có tệp đề ĐGNL thừa');
+const chonMau = (ky) => (ky.chon ? ky.phan.filter((p) => p.nhom && p.k !== ky.chon.rieng).slice(0, ky.chon.so).map((p) => p.k) : []);
+for (const ky of dg.ky) {
+  const daCo = new Set();
+  const des = dg.de.filter((d) => d.ky === ky.key);
+  assert.ok(des.length >= 5, 'Đủ đề ' + ky.key);
+  const canLam = P.examParts(ky, chonMau(ky)).map((p) => p.k);
+  assert.strictEqual(P.examParts(ky, chonMau(ky)).reduce((n, p) => n + p.phut, 0), ky.phut, 'Tổng thời gian ' + ky.key);
+  for (const d of des) {
+    const qs = await Bank.loadPaper('bank/v2', d);
+    assert.deepStrictEqual(d.phan.map((p) => p.k), ky.phan.map((p) => p.k));
+    d.phan.forEach((p) => assert.strictEqual(qs.filter((q) => q.ph === p.k).length, p.n, d.id + ' ' + p.k));
+    assert.ok(Math.abs(qs.filter((q) => canLam.includes(q.ph)).length - ky.cau) <= 1, 'Tổng số câu ' + d.id); // HSA chọn 3 môn khoa học: 17 câu mỗi môn
+    qs.forEach((q) => {
+      assert.ok(P.canGrade(q) && q.sol, 'Chấm được, có lời giải ' + d.id + ' ' + q.id);
+      assert.ok(!daCo.has(q.id), 'Câu lặp ' + q.id); daCo.add(q.id);
+      if (!process.argv.includes('--bo-qua-hinh')) Object.values(q.figs).forEach((f) => { if (!coHinh.has(f.url)) { assert.ok(fs.existsSync(path.join(goc, f.url)), 'Có hình ' + f.url); coHinh.add(f.url); } });
+      assert.ok(!/data-mst-ok|data-mst-reveal|mst-solution|is-correct/.test(MR.renderQuestionCardHtml(q, { interactive: true, hideAnswer: true, footHtml: '', topicLabel: ' ' })), 'Lộ đáp án: ' + q.id);
+      const m = /\\[a-zA-Z]{3,}/.exec([q.q, q.sol, q.p || ''].concat(q.ch.map((c) => c.text)).map(chu).join(' '));
+      assert.ok(!m, 'Lộ mã lệnh ' + (m && m[0]) + ' ở câu ' + q.id);
+    });
+    const kq = P.gradeParts(qs, Object.fromEntries(qs.map((q) => [q.id, right(q)])));
+    assert.ok(kq.ok === qs.length && kq.n === qs.length && P.gradeParts(qs, {}).ok === 0);
+  }
+}
+const hsa = dg.ky[0];
+assert.deepStrictEqual(P.toggleElective(hsa, ['li', 'hoa', 'sinh'], 'su'), ['hoa', 'sinh', 'su']);
+assert.deepStrictEqual(P.toggleElective(hsa, ['li', 'hoa', 'sinh'], 'anh'), ['anh']);
+assert.deepStrictEqual(P.toggleElective(hsa, ['anh'], 'li'), ['li']);
+assert.strictEqual(P.examParts(hsa, ['li']), null);
+assert.deepStrictEqual(P.examParts(hsa, ['anh']).map((p) => p.k), ['toan', 'van', 'anh']);
 const loc = (f) => P.filterPapers(papers, f).length;
 assert.strictEqual(['GK1', 'CK1', 'GK2', 'CK2'].reduce((n, ki) => n + loc({ mon: 'toan', lop: 12, ki }), 0), loc({ mon: 'toan', lop: 12 }));
 assert.ok(loc({ mon: 'toan', text: 'ha noi cuoi' }) > 0 && loc({ text: 'khong co truong nay' }) === 0, 'Tìm không cần dấu');

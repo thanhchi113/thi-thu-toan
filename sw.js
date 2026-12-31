@@ -1,4 +1,4 @@
-const CACHE_NAME = 'khao-thi-toan-shell-v45';
+const CACHE_NAME = 'khao-thi-toan-shell-v46';
 const PDF_CACHE_NAME = 'khao-thi-pdfs-v1';
 const BANK_CACHE_NAME = 'khao-thi-kho-cau-hoi-v1';
 const BANK_CACHE_MAX = 1500;

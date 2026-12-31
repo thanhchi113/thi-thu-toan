@@ -68,6 +68,7 @@
       { key: 'homeworks', ten: 'BTVN & Chuyên đề', tenNgan: 'BTVN', moTa: 'Bài tập về nhà của lớp và phiếu bài tập theo từng chương, bài.', hien: true },
       { key: 'readings', ten: 'Tài liệu tự đọc', tenNgan: 'Tài liệu', moTa: 'Đọc hoặc tải sổ tay, tài liệu tham khảo và bài giảng đọc thêm.', hien: true },
       { key: 'chibank', ten: 'Luyện tập', tenNgan: 'Luyện tập', moTa: 'Luyện từng câu theo chương, bài, dạng hoặc tự thi thử có tính giờ.', hien: true },
+      { key: 'dgnl', ten: 'Luyện thi ĐGNL', tenNgan: 'ĐGNL', moTa: 'Đề HSA, V-ACT, TSA theo cấu trúc của từng trường. Chỉ học sinh lớp 12 thấy mục này.', hien: true },
       { key: 'grades', ten: 'Kết quả & Xếp hạng', tenNgan: 'Kết quả', moTa: 'Xem lại các lượt nộp bài, đáp án chi tiết và thứ hạng trong lớp.', hien: true },
       { key: 'rewards', ten: 'Tích điểm & Đổi thưởng', tenNgan: 'Đổi quà', moTa: 'Tích điểm qua từng bài làm tốt và đổi phần thưởng.', hien: true }
     ],
@@ -244,7 +245,12 @@
       daCoMuc.add(key);
       muc.push({ key: key, ten: chuan(x, goc, 'ten', 60, true), tenNgan: chuan(x, goc, 'tenNgan', 24, true), moTa: chuan(x, goc, 'moTa', 240), hien: dungSai(x, 'hien', true) });
     });
-    M.muc.forEach(function (m) { if (!daCoMuc.has(m.key)) muc.push(banSao(m)); });
+    M.muc.forEach(function (m) {
+      if (daCoMuc.has(m.key)) return;
+      // Bản lưu trước khi có mục ĐGNL: xếp mục này ngay sau Luyện tập
+      const sau = m.key === 'dgnl' ? muc.findIndex(function (x) { return x.key === 'chibank'; }) + 1 : 0;
+      muc.splice(sau || muc.length, 0, banSao(m));
+    });
     if (!muc.some(function (m) { return m.hien; })) muc[0].hien = true;
 
     const email = chuO(lh, 'email', 120, M.lienHe.email);
@@ -730,7 +736,7 @@
       'muc': {
         mot: 'mục', coDinh: true, max: 6,
         ten: function (x) { return x.ten || 'Mục chưa có tên'; },
-        phu: function (x) { const g = MAC_DINH.muc.find(function (m) { return m.key === x.key; }); return (x.hien ? 'Đang hiện' : 'Đang ẩn') + (g.ten !== x.ten ? ' · Tên gốc: ' + g.ten : ''); },
+        phu: function (x) { const g = MAC_DINH.muc.find(function (m) { return m.key === x.key; }); return (x.hien ? 'Đang hiện' : 'Đang ẩn') + (x.key === 'dgnl' ? ' · Chỉ lớp 12' : '') + (g.ten !== x.ten ? ' · Tên gốc: ' + g.ten : ''); },
         than: function (x, d) {
           return '<div class="nd-hai">' + oNhap(d + '.ten', 'Tên mục', { max: 60, batBuoc: true }) + oNhap(d + '.tenNgan', 'Tên ngắn', { max: 24, batBuoc: true, goi: 'Dùng trên điện thoại.' }) + '</div>' +
             oNhap(d + '.moTa', 'Mô tả', { max: 240, dong: 2, goi: 'Một câu ngắn hiện dưới thanh mục khi học sinh mở mục này.' });

@@ -79,9 +79,11 @@ thu('gop giữ chỗ trống có chủ ý, chặn độ dài và số phần t�
 });
 
 thu('muc luôn đủ key, giữ thứ tự, còn ít nhất một mục hiện', function () {
-  const du = ['exams', 'homeworks', 'readings', 'chibank', 'grades', 'rewards'];
+  const du = ['exams', 'homeworks', 'readings', 'chibank', 'dgnl', 'grades', 'rewards'];
   const g = ND.gop({ muc: [{ key: 'grades', ten: 'Điểm số' }, { key: 'la' }, { key: 'exams', hien: false }, { key: 'grades', ten: 'Trùng' }, null] });
-  assert.deepStrictEqual(g.muc.map(function (m) { return m.key; }), ['grades', 'exams', 'homeworks', 'readings', 'chibank', 'rewards']);
+  assert.deepStrictEqual(g.muc.map(function (m) { return m.key; }), ['grades', 'exams', 'homeworks', 'readings', 'chibank', 'dgnl', 'rewards']);
+  // Bản lưu cũ chưa có mục ĐGNL: mục mới đứng ngay sau Luyện tập
+  assert.deepStrictEqual(ND.gop({ muc: ['chibank', 'exams', 'homeworks', 'readings', 'grades', 'rewards'].map(function (k) { return { key: k }; }) }).muc.map(function (m) { return m.key; }).slice(0, 3), ['chibank', 'dgnl', 'exams']);
   assert.strictEqual(g.muc[0].ten, 'Điểm số');
   assert.strictEqual(g.muc[0].tenNgan, 'Kết quả');
   assert.strictEqual(g.muc[1].hien, false);
@@ -359,9 +361,9 @@ thu('xếp thứ tự, ẩn hiện, xoá, môn luyện tập', async function ()
   await m.bam('phan', null, 'muc');
   await m.bam('xuong', 'muc.0');
   assert.strictEqual(dangChon, m.nut('xuong', 'muc.1'));
-  for (let i = 0; i < 5; i++) await m.bam('bat', 'muc.' + i + '.hien');
-  await m.bam('bat', 'muc.5.hien');
-  assert.strictEqual(m.nut('bat', 'muc.5.hien').getAttribute('aria-checked'), 'true');
+  for (let i = 0; i < 6; i++) await m.bam('bat', 'muc.' + i + '.hien');
+  await m.bam('bat', 'muc.6.hien');
+  assert.strictEqual(m.nut('bat', 'muc.6.hien').getAttribute('aria-checked'), 'true');
   assert.ok(m.nk.tin.some(function (t) { return /ít nhất một mục/.test(t); }));
   await m.bam('bat', 'muc.0.hien');
 
@@ -396,7 +398,7 @@ thu('xếp thứ tự, ẩn hiện, xoá, môn luyện tập', async function ()
   await m.bam('luu'); await cho(5);
   const g = m.nk.luu[0];
   assert.deepStrictEqual(g.muc.map(function (x) { return x.key; }).slice(0, 2), ['homeworks', 'exams']);
-  assert.deepStrictEqual(g.muc.map(function (x) { return x.hien; }), [true, false, false, false, false, true]);
+  assert.deepStrictEqual(g.muc.map(function (x) { return x.hien; }), [true, false, false, false, false, false, true]);
   assert.deepStrictEqual(g.menu.map(function (x) { return x.ten; }), ['Giới thiệu', 'Thành tích', 'Tài liệu', 'Tra cứu điểm']);
   assert.deepStrictEqual(g.luyenTap, { an: ['toan'], ten: { 'ly.10': 'Lí 10' }, thuTu: ['toan', 'anh', 'ly.10'] });
   assert.strictEqual(g.trang[0].icon, 'fa-flask');

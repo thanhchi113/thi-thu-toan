@@ -1768,7 +1768,7 @@ async function dongMayChu() {
   const appJsLatest = fs.readFileSync(path.join(__dirname, '..', 'js', 'app.js'), 'utf8');
 
   assert.ok(/screens\s*:\s*\{\s*xs\s*:\s*['"]375px['"]/.test(indexHtmlSrc), 'index.html must define Tailwind xs: 375px breakpoint');
-  assert.ok(swSrc.includes("khao-thi-toan-shell-v45"), 'sw.js must bump shell cache to v45');
+  assert.ok(swSrc.includes("khao-thi-toan-shell-v46"), 'sw.js must bump shell cache to v46');
   assert.ok(cssSrc.includes('max-width: calc(100vw - 1rem)') && cssSrc.includes('max-width: min(100%, calc(100vw - 1.5rem))'), 'app.css must constrain popovers and modals within mobile viewport');
   assert.ok(cssSrc.includes(':where([id$="Modal"].fixed.inset-0:not(#previewPdfModal), #appSystemDialog.fixed.inset-0) > div'), 'app.css must use zero-specificity :where() fallback so desktop .max-w-* classes on modals are never overridden');
   assert.ok(cssSrc.includes('max-height: calc(100dvh'), 'app.css must constrain modal card height within viewport');
@@ -2404,6 +2404,16 @@ async function dongMayChu() {
   const hamThieu = [...new Set([...appSrc34.matchAll(/App\.([A-Za-z_]\w{2,})\(/g)].map(m => m[1]))].filter(ten => typeof App[ten] !== 'function');
   assert.deepStrictEqual(hamThieu, [], 'Every App.xxx() used by a button must exist');
 
+  // 34.5 Mục Luyện thi ĐGNL chỉ hiện với lớp 12; mục lục có đủ mọi mục ở cả cột trái lẫn bảng trên điện thoại
+  const muc34 = (khoi) => App.danhSachMucHocSinh({ khoi }).map(m => m.key);
+  assert.ok(muc34(12).includes('dgnl') && muc34(0).includes('dgnl'), 'Grade 12 must see the DGNL section');
+  [6, 7, 8, 9, 10, 11].forEach(k => assert.ok(!muc34(k).includes('dgnl') && muc34(k).includes('chibank'), `Grade ${k} must not see the DGNL section`));
+  const ds34 = App.danhSachMucHocSinh({ khoi: 12 });
+  const cot34 = App.mucLucHtml(ds34, 'dgnl', 'App.setStudentMainTab');
+  const duoi34 = App.thanhDuoiHtml(ds34, 'dgnl', 'App.setStudentMainTab');
+  ds34.forEach(m => assert.ok(cot34.includes(`id="${m.id}"`) && duoi34.includes(`App.setStudentMainTab('${m.key}')`), `Menu must list ${m.key}`));
+  assert.strictEqual(cot34.split('aria-current="page"').length, 2, 'Exactly one current section');
+
   console.log('[OK] Test 34 Passed: Separated Self-Reading Documents vs Curriculum Topics verified 100%.');
 
   // ==========================================
@@ -2488,15 +2498,15 @@ async function dongMayChu() {
   const html36 = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 
   // 36.1 Kiểm tra sw.js: shell v40, precache no-cache, skipWaiting(), clients.claim()
-  assert.ok(sw36.includes("khao-thi-toan-shell-v45"), 'sw.js must use khao-thi-toan-shell-v45');
+  assert.ok(sw36.includes("khao-thi-toan-shell-v46"), 'sw.js must use khao-thi-toan-shell-v46');
   assert.ok(/new\s+Request\([^)]*cache\s*:\s*['"]no-cache['"]/.test(sw36), 'sw.js install precache must use new Request(..., { cache: "no-cache" })');
   assert.ok(sw36.includes('self.skipWaiting()'), 'sw.js must call self.skipWaiting()');
   assert.ok(sw36.includes('self.clients.claim()'), 'sw.js must call self.clients.claim()');
 
   // 36.2 Kiểm tra index.html cache-bust: các tệp vừa đổi phải có số phiên bản mới
-  assert.ok(html36.includes('css/app.css?v=20261230b'), 'index.html must load css/app.css?v=20261230b');
+  assert.ok(html36.includes('css/app.css?v=20270101a'), 'index.html must load css/app.css?v=20270101a');
   ['noi_dung', 'sua_cau', 'chibank_view', 'practice_view', 'app'].forEach(f => {
-    assert.ok(html36.includes(`js/${f}.js?v=20261230b`), `index.html must load js/${f}.js?v=20261230b`);
+    assert.ok(html36.includes(`js/${f}.js?v=20270101a`), `index.html must load js/${f}.js?v=20270101a`);
   });
   ['seed_data', 'kt_api', 'kt_accounts'].forEach(f => {
     assert.ok(html36.includes(`js/${f}.js?v=20261225b`), `index.html must load js/${f}.js?v=20261225b`);

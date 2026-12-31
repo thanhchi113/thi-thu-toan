@@ -2750,3 +2750,33 @@ fieldset.sc-hang > label { font-weight: 600; color: var(--mst-text-2); }
   .sc-loi:empty { display: none; }
   .sc-chan .sc-nut { flex: 1 1 auto; padding: 0 10px; }
 }
+
+/* Luyện thi đánh giá năng lực */
+.dg-ky { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 10px; }
+.dg-ky-nut { display: flex; flex-direction: column; gap: 2px; padding: 14px 16px; text-align: left; border: 1px solid var(--mst-border); border-radius: var(--mst-radius-card); background: var(--mst-surface); color: var(--mst-text); cursor: pointer; }
+.dg-ky-nut strong { font-size: 20px; font-weight: 800; line-height: 1.2; }
+.dg-ky-nut span { font-size: 13px; font-weight: 600; color: var(--mst-text-2); }
+.dg-ky-nut small { margin-top: 4px; font-size: 12.5px; color: var(--mst-muted); }
+.dg-ky-nut:hover { border-color: var(--mst-teal); }
+.dg-ky-nut.is-active { border-color: var(--mst-teal); background: var(--mst-teal-soft); box-shadow: inset 0 0 0 1px var(--mst-teal); }
+.lt-root .lt-panel p { margin: 4px 0 0; font-size: 13px; line-height: 1.5; }
+.dg-cau-truc, .dg-phan { margin: 0; padding: 0; list-style: none; }
+.dg-cau-truc { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); column-gap: 28px; }
+.dg-cau-truc li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 8px 0; border-top: 1px solid var(--mst-border-soft); font-size: 13px; }
+.dg-cau-truc span { flex: none; color: var(--mst-text-2); }
+.dg-phan li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 0; border-top: 1px solid var(--mst-border-soft); }
+.dg-phan li > div:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; font-size: 13px; color: var(--mst-text-2); }
+.dg-phan strong { color: var(--mst-text); }
+.dg-phan li > div:first-child > strong { font-size: 14px; }
+.dg-hang { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 13px; }
+.dg-tab .is-active .mst-tab-count { color: inherit; opacity: 0.85; }
+.dg-hist li { grid-template-columns: 74px minmax(0, 1fr) auto; }
+.lt-exam-bar .lt-jump { max-height: 74px; overflow-y: auto; }
+.lt-result .dg-tab { grid-column: 1 / -1; }
+.lt-result .dg-tab, .lt-result .lt-jump { margin-top: 12px; }
+@media (max-width: 767px) {
+  .lt-exam-bar .dg-tab { flex-wrap: nowrap; overflow-x: auto; }
+  .lt-exam-bar .dg-tab .mst-chip-btn { flex: none; }
+}
+/* Nền vàng, nền tối có mũi tên riêng cho ô chọn; ở đây dùng mũi tên của trình duyệt */
+.lt-root .lt-select select { background-image: none !important; }

@@ -306,11 +306,26 @@
     return _fileCache.get(memo);
   }
 
+  /** Đề luyện thi đánh giá năng lực (bank/v2/dg.json, do cloud/xuat_dgnl.mjs tạo): {ky: [kì thi và các phần], de: [{id, ky, ten, phan: [{k, n}], v}]} */
+  function loadDgnl(baseDir) {
+    const memo = 'dg:' + baseDir;
+    if (!_fileCache.has(memo)) {
+      const job = fetch(baseDir + '/dg.json', { cache: 'no-cache' }).then(function (res) {
+        if (!res.ok) throw new Error('Không tải được danh sách đề (' + res.status + ')');
+        return res.json();
+      });
+      job.catch(function () { _fileCache.delete(memo); });
+      _fileCache.set(memo, job);
+    }
+    return _fileCache.get(memo);
+  }
+
   /** Câu hỏi của một đề, đã có đủ nội dung, bỏ câu bị ẩn. Mã câu giống mã ở phần luyện theo bài nên dùng chung kết quả đã làm. */
   async function loadPaper(baseDir, paper) {
     const cac = (await fetchJson(baseDir + '/d/' + paper.id + '.json?v=' + paper.v)).map(function (b) {
       const m = /^(.)(.)(.)\.(.+)$/.exec(b.b || '') || [];
       return fillBody({
+        ph: b.ph || '', // phần thi, chỉ đề đánh giá năng lực có
         id: 'cb_' + b.id, id6: '', g: m[1] || '', s: m[2] || '', c: m[3] || '', ls: m[4] || '', tp: b.tp || '_',
         lv: b.lv, t: b.t, hasTikz: Boolean(b.figs)
       }, b, baseDir);
@@ -1577,7 +1592,7 @@
     mount: mount,
     fetchManifest: fetchManifest,
     loadChapter: loadChapter,
-    loadBodies: loadBodies, loadPapers: loadPapers, loadPaper: loadPaper, timCau: timCau,
+    loadBodies: loadBodies, loadPapers: loadPapers, loadPaper: loadPaper, loadDgnl: loadDgnl, timCau: timCau,
     isLoaded: isLoaded,
     subjectsOf: subjectsOf,
     inOrder: inOrder,

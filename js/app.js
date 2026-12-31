@@ -582,6 +582,8 @@ const App = {
       this.state.studentMainTab = 'readings';
     } else if (tabParam === 'luyentap' || tabParam === 'practice') {
       this.state.studentMainTab = 'chibank';
+    } else if (tabParam === 'dgnl') {
+      this.state.studentMainTab = 'dgnl';
     } else if (tabParam === 'exams' || tabParam === 'grades' || tabParam === 'rewards') {
       this.state.studentMainTab = tabParam;
     }
@@ -712,6 +714,7 @@ const App = {
       window.addEventListener('scroll', () => App.syncScrollTopButtons(), { passive: true });
       document.addEventListener('click', (e) => App.dongMenuTha(e.target && e.target.closest ? e.target.closest('details.menu-tha') : null));
       document.addEventListener('keydown', (e) => { if (e.key === 'Escape') App.dongMenuTha(); });
+      window.addEventListener('resize', () => App.capNhatMucLuc());
       window.addEventListener('beforeunload', (e) => {
         const t = App._trinhSuaNoiDung;
         if (t && t.coThayDoi && t.coThayDoi()) { e.preventDefault(); e.returnValue = ''; }
@@ -4818,10 +4821,11 @@ const App = {
       const t = this.state.adminMainTab;
       return t === 'chibank' || t === 'noidung' ? `admin|${u.username || ''}|${t}` : '';
     }
-    if (this.state.studentMainTab !== 'chibank') return '';
+    const t = this.state.studentMainTab;
+    if (t !== 'chibank' && t !== 'dgnl') return '';
     // Giáo viên vừa đổi câu hoặc đổi môn thì khung cũ không còn đúng, phải dựng lại
     const sua = (this.state.settings && this.state.settings.suaLuyenTap) || {};
-    return `student|${u.studentId || ''}|${this.getStudentGrade(u)}|${sua.capNhat || 0}|${JSON.stringify(this.noiDungWeb().luyenTap || {})}`;
+    return `student|${t}|${u.studentId || ''}|${this.getStudentGrade(u)}|${sua.capNhat || 0}|${JSON.stringify(this.noiDungWeb().luyenTap || {})}`;
   },
 
   layKhungDangMo() {
@@ -4888,7 +4892,7 @@ const App = {
 
     if (this.state.currentUser.role === 'student') {
       this.renderStudentPortal(appContainer);
-      if (this.state.studentMainTab === 'chibank') this.gheKhung(giu, 'chiBankMountHost', () => this.mountChiBankTab(false));
+      if (this.state.studentMainTab === 'chibank' || this.state.studentMainTab === 'dgnl') this.gheKhung(giu, 'chiBankMountHost', () => this.mountChiBankTab(false));
       this.syncScrollTopButtons();
       this.scheduleIdlePdfPrefetch();
       return;
@@ -8996,32 +9000,82 @@ const App = {
     return so === null || so === undefined || so === '' ? '' : `<span class="tab-dem${gap ? ' gap' : ''}">${so}</span>`;
   },
 
-  // Thanh mục trên máy tính (nằm trong header) và thanh dưới trên điện thoại. ds: [{ key, id, icon, ten, tenNgan, dem, gap }]
-  thanhMucHtml(ds, dangChon, ham) {
+  // Mục lục: cột trái luôn hiện trên máy tính, máy tính bảng; thanh dưới kèm bảng mục lục trên điện thoại.
+  // ds: [{ key, id, icon, ten, tenNgan, dem, gap, nhom }]
+  nhomMuc(ds) {
+    const nhom = new Map();
+    ds.forEach(m => { const t = m.nhom || ''; if (!nhom.has(t)) nhom.set(t, []); nhom.get(t).push(m); });
+    return [...nhom];
+  },
+
+  mucLucHtml(ds, dangChon, ham) {
     return `
-      <nav class="thanh-muc" aria-label="Các mục">
-        ${ds.map(m => `
-          <button type="button" id="${m.id}" onclick="${ham}('${this.jsId(m.key)}')" class="muc-nut${m.key === dangChon ? ' dang-chon' : ''}"${m.key === dangChon ? ' aria-current="page"' : ''}>
-            <i class="fa-solid ${m.icon}"></i><span>${m.ten}</span>${this.demHtml(m.dem, m.gap)}
-          </button>`).join('')}
-      </nav>`;
+      <aside class="muc-luc" aria-label="Mục lục">
+        <div class="ml-dau">
+          <span class="ml-dau-ten"><i class="fa-solid fa-list-ul"></i> Mục lục</span>
+          <button type="button" class="ml-gap" onclick="App.gapMucLuc()" title="Thu gọn hoặc mở rộng mục lục" aria-label="Thu gọn hoặc mở rộng mục lục"><i class="fa-solid fa-angles-left"></i></button>
+        </div>
+        <nav class="ml-ds" aria-label="Các mục">
+          ${this.nhomMuc(ds).map(([ten, muc]) => `
+          <div class="ml-nhom">
+            ${ten ? `<div class="ml-nhom-ten">${ten}</div>` : ''}
+            ${muc.map(m => `
+            <button type="button" id="${m.id}" onclick="${ham}('${this.jsId(m.key)}')" class="ml-nut${m.key === dangChon ? ' dang-chon' : ''}"${m.key === dangChon ? ' aria-current="page"' : ''} title="${m.ten}">
+              <i class="fa-solid ${m.icon}"></i><span class="ml-ten">${m.ten}</span><span class="ml-ngan" aria-hidden="true">${m.tenNgan || m.ten}</span>${this.demHtml(m.dem, m.gap)}
+            </button>`).join('')}
+          </div>`).join('')}
+        </nav>
+      </aside>`;
+  },
+
+  // Mục có thanh bên riêng (luyện tập, ngân hàng, nội dung web) cần chỗ, nên mục lục tự thu gọn khi màn hình vừa
+  mucLucHep(tab) {
+    const rong = typeof window !== 'undefined' && Number(window.innerWidth) || 1440;
+    if (rong < 1024) return true;
+    const canRong = tab === 'chibank' || tab === 'noidung';
+    const chon = this.docChonMucLuc()[canRong ? 'rong' : 'thuong'];
+    return chon ? chon === 'hep' : canRong && rong < 1500;
+  },
+
+  docChonMucLuc() {
+    try { return JSON.parse(localStorage.getItem('kt_muc_luc') || '{}') || {}; } catch (_) { return {}; }
+  },
+
+  tabDangMo() {
+    const u = this.state.currentUser;
+    return u && u.role === 'admin' ? this.state.adminMainTab : this.state.studentMainTab;
+  },
+
+  capNhatMucLuc() {
+    const khung = typeof document !== 'undefined' && document.querySelector ? document.querySelector('.co-muc-luc') : null;
+    if (khung && khung.classList) khung.classList.toggle('hep', this.mucLucHep(this.tabDangMo()));
+  },
+
+  gapMucLuc() {
+    const tab = this.tabDangMo();
+    const chon = this.docChonMucLuc();
+    chon[tab === 'chibank' || tab === 'noidung' ? 'rong' : 'thuong'] = this.mucLucHep(tab) ? 'mo' : 'hep';
+    try { localStorage.setItem('kt_muc_luc', JSON.stringify(chon)); } catch (_) {}
+    this.capNhatMucLuc();
   },
 
   thanhDuoiHtml(ds, dangChon, ham) {
-    const nhieu = ds.length > 5;
-    const chinh = nhieu ? ds.slice(0, 4) : ds;
-    const them = nhieu ? ds.slice(4) : [];
-    const chonOThem = them.some(m => m.key === dangChon);
+    const chinh = ds.slice(0, 4);
+    const them = ds.slice(4);
     const nhan = (m) => `<i class="fa-solid ${m.icon}"></i><span>${m.tenNgan || m.ten}</span>${m.gap ? this.demHtml(m.dem, true) : ''}`;
     return `
       <nav class="thanh-duoi" aria-label="Các mục">
         ${chinh.map(m => `<button type="button" onclick="${ham}('${this.jsId(m.key)}')" class="duoi-nut${m.key === dangChon ? ' dang-chon' : ''}">${nhan(m)}</button>`).join('')}
-        ${nhieu ? this.menuThaHtml({
-          nut: `<i class="fa-solid fa-ellipsis"></i><span>Thêm</span>${them.some(m => m.gap) ? '<span class="cham-do"></span>' : ''}`,
-          lop: `duoi-nut${chonOThem ? ' dang-chon' : ''}`,
-          huong: 'len',
-          muc: them.map(m => ({ icon: m.icon, chu: `${m.ten} ${this.demHtml(m.dem, m.gap)}`, lam: `${ham}('${this.jsId(m.key)}')`, chon: m.key === dangChon }))
-        }) : ''}
+        <details class="menu-tha">
+          <summary class="duoi-nut${them.some(m => m.key === dangChon) ? ' dang-chon' : ''}"><i class="fa-solid fa-list-ul"></i><span>Mục lục</span>${them.some(m => m.gap) ? '<span class="cham-do"></span>' : ''}</summary>
+          <div class="ml-bang">
+            ${this.nhomMuc(ds).map(([ten, muc]) => `
+            ${ten ? `<div class="ml-nhom-ten">${ten}</div>` : ''}
+            <div class="ml-luoi">${muc.map(m => `
+              <button type="button" onclick="this.closest('details').open = false; ${ham}('${this.jsId(m.key)}')" class="ml-nut${m.key === dangChon ? ' dang-chon' : ''}"${m.key === dangChon ? ' aria-current="page"' : ''}><i class="fa-solid ${m.icon}"></i><span class="ml-ten">${m.ten}</span>${this.demHtml(m.dem, m.gap)}</button>`).join('')}
+            </div>`).join('')}
+          </div>
+        </details>
       </nav>`;
   },
 
@@ -9064,19 +9118,21 @@ const App = {
   danhSachMucHocSinh(so = {}) {
     const nd = this.noiDungWeb();
     const GOC = {
-      exams: { id: 'studentTabExamsBtn', icon: 'fa-file-pen', dem: so.deThi },
-      homeworks: { id: 'studentTabHomeworksBtn', icon: 'fa-layer-group', dem: so.chuaNop > 0 ? so.chuaNop : so.phieu, gap: so.chuaNop > 0 },
-      readings: { id: 'studentTabReadingsBtn', icon: 'fa-book-bookmark', dem: so.taiLieu },
-      chibank: { id: 'studentTabChibankBtn', icon: 'fa-dumbbell', dem: null },
-      grades: { id: 'studentTabGradesBtn', icon: 'fa-chart-simple', dem: so.daNop },
-      rewards: { id: 'studentTabRewardsBtn', icon: 'fa-gift', dem: so.diem }
+      exams: { nhom: 'Học tập', id: 'studentTabExamsBtn', icon: 'fa-file-pen', dem: so.deThi },
+      homeworks: { nhom: 'Học tập', id: 'studentTabHomeworksBtn', icon: 'fa-layer-group', dem: so.chuaNop > 0 ? so.chuaNop : so.phieu, gap: so.chuaNop > 0 },
+      readings: { nhom: 'Học tập', id: 'studentTabReadingsBtn', icon: 'fa-book-bookmark', dem: so.taiLieu },
+      chibank: { nhom: 'Luyện thi', id: 'studentTabChibankBtn', icon: 'fa-dumbbell', dem: null },
+      dgnl: { nhom: 'Luyện thi', id: 'studentTabDgnlBtn', icon: 'fa-graduation-cap', dem: null },
+      grades: { nhom: 'Kết quả của em', id: 'studentTabGradesBtn', icon: 'fa-chart-simple', dem: so.daNop },
+      rewards: { nhom: 'Kết quả của em', id: 'studentTabRewardsBtn', icon: 'fa-gift', dem: so.diem }
     };
-    const ds = (nd.muc || []).filter(m => GOC[m.key] && m.hien !== false).map(m => ({
+    const khoi = so.khoi ? Number(so.khoi) : 0;
+    // Đánh giá năng lực chỉ dành cho lớp 12 (khoi 0: giáo viên xem thử mọi khối)
+    const ds = (nd.muc || []).filter(m => GOC[m.key] && m.hien !== false && (m.key !== 'dgnl' || !khoi || khoi === 12)).map(m => ({
       key: m.key, ten: NoiDung.esc(m.ten), tenNgan: NoiDung.esc(m.tenNgan || m.ten), moTa: NoiDung.esc(m.moTa || ''), ...GOC[m.key]
     }));
-    const khoi = so.khoi ? Number(so.khoi) : 0;
     this.trangRiengHocSinh(khoi).forEach((t, i) => ds.push({
-      key: `trang:${t.id}`, id: `studentTabTrang${i}Btn`, icon: this.iconAnToan(t.icon, 'fa-file-lines'), ten: NoiDung.esc(t.ten), tenNgan: NoiDung.esc(t.ten), moTa: '', dem: null
+      key: `trang:${t.id}`, nhom: 'Trang của lớp', id: `studentTabTrang${i}Btn`, icon: this.iconAnToan(t.icon, 'fa-file-lines'), ten: NoiDung.esc(t.ten), tenNgan: NoiDung.esc(t.ten), moTa: '', dem: null
     }));
     return ds;
   },
@@ -9151,9 +9207,9 @@ const App = {
     const lopHs = `Khối ${this.getStudentGrade(u)}${u.className ? ` · Lớp ${this.escapeHtmlAttr(u.className)}` : ''}`;
 
     container.innerHTML = `
-      <div class="min-h-screen bg-slate-50 flex flex-col co-thanh-duoi">
+      <div class="min-h-screen bg-slate-50 flex flex-col co-thanh-duoi co-muc-luc${this.mucLucHep(tab) ? ' hep' : ''}">
         <header class="ltac-topbar sticky top-0 z-30">
-          <div class="w-full max-w-[1400px] mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2">
+          <div class="w-full px-3 sm:px-5 h-14 flex items-center justify-between gap-2">
             <div class="ltac-brand cursor-pointer min-w-0" onclick="App.goHome()" title="Về trang đầu">
               <span class="ltac-brand-badge"><img src="icons/logo-ch1math.png" alt="Ch1 Math"></span>
               <div class="min-w-0">
@@ -9185,9 +9241,11 @@ const App = {
               })}
             </div>
           </div>
-          ${this.thanhMucHtml(dsMuc, tab, 'App.setStudentMainTab')}
         </header>
 
+        <div class="khung-trang">
+        ${this.mucLucHtml(dsMuc, tab, 'App.setStudentMainTab')}
+        <div class="khung-phai">
         <main class="w-full max-w-[1400px] mx-auto px-3 sm:px-6 pt-4 sm:pt-5 pb-8 flex-1 space-y-4">
           ${this.renderTeacherPreviewBannerHtml()}
           ${NoiDung.thongBaoHtml(thongBao)}
@@ -9621,7 +9679,7 @@ const App = {
             ` : ''}
 
             ${tab === 'rewards' ? this.renderStudentRewardsSectionHtml(u, rewardStats) : ''}
-            ${tab === 'chibank' ? `
+            ${tab === 'chibank' || tab === 'dgnl' ? `
               <section id="studentChiBankSection" class="bg-white rounded-2xl border border-slate-200 shadow-sm">
                 <div id="chiBankMountHost" class="min-h-[540px]"></div>
               </section>
@@ -9642,6 +9700,8 @@ const App = {
         </main>
 
         ${this.chanTrangHtml()}
+        </div>
+        </div>
         ${this.thanhDuoiHtml(dsMuc, tab, 'App.setStudentMainTab')}
         ${this.nutLenDauHtml()}
       </div>
@@ -14341,15 +14401,15 @@ const App = {
     const nd = this.noiDungWeb();
     const tab = this.state.adminMainTab;
     const dsMuc = [
-      { key: 'main', id: 'adminTabMainBtn', icon: 'fa-table-cells', ten: 'Sổ điểm' },
-      { key: 'exams', id: 'adminTabExamsBtn', icon: 'fa-file-lines', ten: 'Đề thi', dem: this.state.exams.length },
-      { key: 'homeworks', id: 'adminTabHomeworksBtn', icon: 'fa-layer-group', ten: 'Bài tập, chuyên đề', tenNgan: 'Bài tập', dem: pendingHwGradeCount > 0 ? pendingHwGradeCount : nonReadingCount, gap: pendingHwGradeCount > 0 },
-      { key: 'students', id: 'adminTabStudentsBtn', icon: 'fa-users', ten: 'Học sinh', dem: this.state.students.length },
-      { key: 'readings', id: 'adminTabReadingsBtn', icon: 'fa-book-bookmark', ten: 'Tài liệu', dem: adminReadings.length },
-      { key: 'chibank', id: 'adminTabChibankBtn', icon: 'fa-database', ten: 'Ngân hàng câu hỏi' },
-      { key: 'rewards', id: 'adminTabRewardsBtn', icon: 'fa-gift', ten: 'Đổi quà', dem: pendingRedemptions > 0 ? pendingRedemptions : null, gap: pendingRedemptions > 0 },
-      { key: 'noidung', id: 'adminTabNoiDungBtn', icon: 'fa-pen-ruler', ten: 'Nội dung web' },
-      { key: 'settings', id: 'adminTabSettingsBtn', icon: 'fa-sliders', ten: 'Cài đặt' }
+      { key: 'main', nhom: 'Lớp học', id: 'adminTabMainBtn', icon: 'fa-table-cells', ten: 'Sổ điểm' },
+      { key: 'exams', nhom: 'Đề và học liệu', id: 'adminTabExamsBtn', icon: 'fa-file-lines', ten: 'Đề thi', dem: this.state.exams.length },
+      { key: 'homeworks', nhom: 'Đề và học liệu', id: 'adminTabHomeworksBtn', icon: 'fa-layer-group', ten: 'Bài tập, chuyên đề', tenNgan: 'Bài tập', dem: pendingHwGradeCount > 0 ? pendingHwGradeCount : nonReadingCount, gap: pendingHwGradeCount > 0 },
+      { key: 'students', nhom: 'Lớp học', id: 'adminTabStudentsBtn', icon: 'fa-users', ten: 'Học sinh', dem: this.state.students.length },
+      { key: 'readings', nhom: 'Đề và học liệu', id: 'adminTabReadingsBtn', icon: 'fa-book-bookmark', ten: 'Tài liệu', dem: adminReadings.length },
+      { key: 'chibank', nhom: 'Đề và học liệu', id: 'adminTabChibankBtn', icon: 'fa-database', ten: 'Ngân hàng câu hỏi', tenNgan: 'Ngân hàng' },
+      { key: 'rewards', nhom: 'Lớp học', id: 'adminTabRewardsBtn', icon: 'fa-gift', ten: 'Đổi quà', dem: pendingRedemptions > 0 ? pendingRedemptions : null, gap: pendingRedemptions > 0 },
+      { key: 'noidung', nhom: 'Trang web', id: 'adminTabNoiDungBtn', icon: 'fa-pen-ruler', ten: 'Nội dung web', tenNgan: 'Nội dung' },
+      { key: 'settings', nhom: 'Trang web', id: 'adminTabSettingsBtn', icon: 'fa-sliders', ten: 'Cài đặt' }
     ];
     const locDe = (this.state.examGradeFilter && this.state.examGradeFilter !== 'ALL') || (this.state.examCategoryFilter && this.state.examCategoryFilter !== 'ALL') || (this.state.examStatusFilter && this.state.examStatusFilter !== 'ALL') || this.state.examSearchQuery;
     const locHs = this.state.studentSearchQuery || (this.state.studentGradeFilter && this.state.studentGradeFilter !== 'ALL') || (this.state.studentClassFilter && this.state.studentClassFilter !== 'ALL') || (this.state.studentStatusFilter && this.state.studentStatusFilter !== 'ALL');
@@ -14360,10 +14420,10 @@ const App = {
     const phieuSan = this.getMergedWorksheets({ includeEmptySlots: false }).length;
 
     container.innerHTML = `
-      <div class="min-h-screen bg-slate-100 flex flex-col co-thanh-duoi">
+      <div class="min-h-screen bg-slate-100 flex flex-col co-thanh-duoi co-muc-luc${this.mucLucHep(tab) ? ' hep' : ''}">
         <header class="sticky top-0 z-30">
           <div class="ltac-admin-header text-[#fbf7ef]">
-            <div class="w-full max-w-[1600px] mx-auto px-3 sm:px-5 h-14 flex items-center justify-between gap-2">
+            <div class="w-full px-3 sm:px-5 h-14 flex items-center justify-between gap-2">
               <div class="flex items-center gap-2.5 cursor-pointer min-w-0" onclick="App.goHome()" title="Về trang đầu">
                 <div class="h-9 px-1.5 py-1 rounded-xl bg-[#fffdf8] flex items-center justify-center border border-[#ffe27d]/60 shrink-0">
                   <img src="icons/logo-ch1math.png" alt="Ch1 Math" class="h-full w-auto object-contain">
@@ -14401,9 +14461,11 @@ const App = {
               </div>
             </div>
           </div>
-          <div class="nen-thanh-muc">${this.thanhMucHtml(dsMuc, tab, 'App.setAdminMainTab')}</div>
         </header>
 
+        <div class="khung-trang">
+        ${this.mucLucHtml(dsMuc, tab, 'App.setAdminMainTab')}
+        <div class="khung-phai">
         <main class="w-full max-w-[1600px] mx-auto px-3 sm:px-5 pt-4 sm:pt-5 pb-8 flex-1 space-y-4">
           ${tab === 'rewards' ? this.renderAdminRewardsSectionHtml() : ''}
           ${tab === 'readings' ? this.renderReadingLibrarySectionHtml('admin') : ''}
@@ -14587,6 +14649,8 @@ const App = {
         </main>
 
         ${this.chanTrangHtml()}
+        </div>
+        </div>
         ${this.thanhDuoiHtml(dsMuc, tab, 'App.setAdminMainTab')}
         ${this.nutLenDauHtml()}
       </div>
@@ -14787,7 +14851,8 @@ const App = {
         manifestUrl: 'bank/v2/manifest.json',
         figBaseUrl: 'bank/figs',
         userKey: u.studentId || 'xem-truoc',
-        grade: this.getStudentGrade(u)
+        grade: this.getStudentGrade(u),
+        cheDo: this.state.studentMainTab === 'dgnl' ? 'dgnl' : ''
       });
       return this._activeChiBankInstance;
     }
