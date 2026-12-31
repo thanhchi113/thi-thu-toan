@@ -20,7 +20,7 @@ jobs:
   deploy:
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.lan1.outputs.page_url || steps.lan2.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout mã nguồn
@@ -34,6 +34,20 @@ jobs:
         with:
           path: '.'
 
+      # GitHub đôi khi chưa thấy gói vừa tải lên: chờ một chút, hỏng thì thử lại một lần
+      - name: Chờ gói sẵn sàng
+        run: sleep 15
+
       - name: Triển khai lên GitHub Pages
-        id: deployment
+        id: lan1
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+
+      - name: Chờ trước khi thử lại
+        if: steps.lan1.outcome == 'failure'
+        run: sleep 45
+
+      - name: Triển khai lại
+        id: lan2
+        if: steps.lan1.outcome == 'failure'
         uses: actions/deploy-pages@v4
